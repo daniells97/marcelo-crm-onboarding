@@ -7,19 +7,18 @@ services:
     image: marcelo-crm-app:latest
     restart: unless-stopped
     env_file: .env
-    # Solo local mientras no haya dominio. Al tener DNS, activar las labels de Traefik.
     ports:
       - "127.0.0.1:3100:3000"
     networks: [data, root_default]
+    # Dominio público en APP_HOST (.env). Vacío = solo local.
     labels:
-      - traefik.enable=false
-      # - traefik.enable=true
-      # - traefik.docker.network=root_default
-      # - traefik.http.routers.marcelo-crm.rule=Host(`onboarding-v2.marcelocrm.com`)
-      # - traefik.http.routers.marcelo-crm.entrypoints=websecure
-      # - traefik.http.routers.marcelo-crm.tls=true
-      # - traefik.http.routers.marcelo-crm.tls.certresolver=mytlschallenge
-      # - traefik.http.services.marcelo-crm.loadbalancer.server.port=3000
+      - traefik.enable=${TRAEFIK_ENABLE:-false}
+      - traefik.docker.network=root_default
+      - traefik.http.routers.marcelo-crm.rule=Host(`${APP_HOST:-localhost}`)
+      - traefik.http.routers.marcelo-crm.entrypoints=websecure
+      - traefik.http.routers.marcelo-crm.tls=true
+      - traefik.http.routers.marcelo-crm.tls.certresolver=mytlschallenge
+      - traefik.http.services.marcelo-crm.loadbalancer.server.port=3000
 
 networks:
   data:
