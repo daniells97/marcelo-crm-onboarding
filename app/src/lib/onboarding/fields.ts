@@ -73,13 +73,16 @@ export type SaveInput = z.infer<typeof saveSchema>;
 
 // ---- Normalización de valores que n8n comparaba con textos distintos ----
 
+// Valores que acepta GHL en locationConfigurations[].kind.
+// (n8n enviaba "googlemeet", "zoom", "teams", "phone": GHL los ignoraba y dejaba "custom".)
 const REUNION: Record<string, string> = {
-  "google meet": "googlemeet", googlemeet: "googlemeet",
-  zoom: "zoom", "microsoft teams": "teams", teams: "teams",
-  "llamada telefonica": "phone", "llamada telefónica": "phone", phone: "phone",
-  presencial: "custom", custom: "custom",
+  "google meet": "google_conference", googlemeet: "google_conference", google_conference: "google_conference",
+  zoom: "zoom_conference", zoom_conference: "zoom_conference",
+  "microsoft teams": "ms_teams_conference", teams: "ms_teams_conference", ms_teams_conference: "ms_teams_conference",
+  "llamada telefonica": "outbound_call", "llamada telefónica": "outbound_call", phone: "outbound_call", outbound_call: "outbound_call",
+  presencial: "physical", physical: "physical", custom: "custom",
 };
-export const normalizeReunion = (v?: string) => REUNION[(v ?? "").trim().toLowerCase()] ?? "googlemeet";
+export const normalizeReunion = (v?: string) => REUNION[(v ?? "").trim().toLowerCase()] ?? "google_conference";
 
 /** "si", "Sí", "Si, sin problema", "true" → true */
 export const isYes = (v?: string) => /^(s[ií]|true|yes)\b/i.test((v ?? "").trim());

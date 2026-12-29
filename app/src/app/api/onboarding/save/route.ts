@@ -3,6 +3,7 @@ import { getLocationToken } from "@/lib/ghl/tokens";
 import { errorResponse } from "@/lib/http";
 import { logEvent } from "@/lib/onboarding/events";
 import { saveSchema } from "@/lib/onboarding/fields";
+import { ensureCalendar } from "@/lib/onboarding/calendar";
 import { saveToDb, syncToGhl } from "@/lib/onboarding/save";
 
 export const dynamic = "force-dynamic";
@@ -21,14 +22,12 @@ export async function POST(req: NextRequest) {
 
     // La sincronización con GHL corre después de responder (como hacía n8n).
     after(async () => {
-      try {
-        await syncToGhl(input);
-        if (input.formulario_completo) {
-          // TODO(fase 2): crear calendario (rama "calendario" de Onboarding Process).
-          await logEvent(input.locationId, "process", "skipped", { motivo: "pendiente de migrar" });
-        }
-      } catch (e) {
-        await logEvent(input.locationId, "ghl_sync", "error", undefined, e);
+      try { await syncToGhl(input); }
+      catch (e) { await logEvent(input.locationId, "ghl_sync", "error", undefined, e); }
+      // Igual que n8n: al completar el formulario se lanza la rama "calendario" (independiente del sync).
+      if (input.formulario_completo) {
+        try { await ensureCalendar(input.locationId); }
+        catch (e) { await logEvent(input.locationId, "calendar", "error", undefined, e); }
       }
     });
 

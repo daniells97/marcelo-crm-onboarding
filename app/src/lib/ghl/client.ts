@@ -1,3 +1,4 @@
+import { env } from "@/lib/env";
 import { GhlError } from "./errors";
 import { GHL_BASE, getLocationToken } from "./tokens";
 
@@ -63,8 +64,19 @@ export async function getLocation(locationId: string): Promise<GhlLocation> {
   return r.location;
 }
 
-export function updateLocationBusiness(locationId: string, body: Record<string, unknown>) {
-  return ghl(locationId, `/locations/${locationId}`, { method: "PUT", json: body });
+/** PUT /locations/:id requiere locations.write, que la app OAuth no tiene: se usa el PIT. */
+export async function updateLocationBusiness(locationId: string, body: Record<string, unknown>) {
+  const pit = env().GHL_LOCATIONS_PIT;
+  if (!pit) throw new Error("Falta GHL_LOCATIONS_PIT para actualizar los datos del negocio");
+  const res = await fetch(`${GHL_BASE}/locations/${locationId}`, {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${pit}`, Version: "2021-07-28", "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(body),
+    cache: "no-store",
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) throw new GhlError(`GHL PUT /locations/${locationId} → ${res.status}`, res.status, json, "/locations");
+  return json;
 }
 
 /** Sube un archivo a Medios de la subcuenta y devuelve la URL pública. */
@@ -79,10 +91,47 @@ export async function uploadMedia(locationId: string, file: Blob, filename: stri
   return r.url;
 }
 
-export async function listFacebookPages(locationId: string): Promise<{ id: string; name: string; picture?: string }[]> {
+export type FacebookPage = { id: string; name: string; picture?: string; isConnected?: boolean };
+
+export async function listFacebookPages(locationId: string): Promise<FacebookPage[]> {
   // En n8n este locationId estaba fijo (DIMETRICS); aquí se usa el de la subcuenta.
-  const r = await ghl<{ pages?: { id: string; name: string; picture?: string }[] }>(
-    locationId, "/ad-publishing/facebook/pages", { query: { locationId, fetchExisting: "true" } },
+  const r = await ghl<FacebookPage[] | { pages?: FacebookPage[] }>(
+    locationId, "/ad-publishing/facebook/pages", { query: { locationId, fetchExisting: "true" }, version: "2023-02-21" },
   );
-  return r.pages ?? [];
+  return Array.isArray(r) ? r : r.pages ?? [];
+}
+
+// ---- Calendarios ----
+
+export type Calendar = {
+  id: string; name: string; widgetSlug?: string; slotDuration?: number;
+  teamMembers?: { userId: string; priority?: number; isPrimary?: boolean; locationConfigurations?: { kind: string; location?: string }[] }[];
+  locationConfigurations?: { kind: string; location?: string }[];
+};
+
+export async function getCalendar(locationId: string, calendarId: string): Promise<Calendar | null> {
+  try {
+    const r = await ghl<{ calendar: Calendar }>(locationId, `/calendars/${calendarId}`, { version: "2023-02-21" });
+    return r.calendar ?? null;
+  } catch (e) {
+    if (e instanceof Error && "status" in e && (e as { status: number }).status === 404) return null;
+    throw e;
+  }
+}
+
+export async function listUsers(locationId: string) {
+  const r = await ghl<{ users: { id: string; email?: string; roles?: { role?: string; type?: string } }[] }>(
+    locationId, "/users/search", { query: { locationId, companyId: env().GHL_COMPANY_ID }, version: "2023-02-21" },
+  );
+  return r.users ?? [];
+}
+
+/** Horarios libres de los próximos `days` días, en orden. */
+export async function freeSlots(locationId: string, calendarId: string, days = 7): Promise<string[]> {
+  const now = Date.now();
+  const r = await ghl<Record<string, { slots?: string[] } | string>>(locationId, `/calendars/${calendarId}/free-slots`, {
+    query: { startDate: String(now), endDate: String(now + days * 86_400_000) }, version: "2023-02-21",
+  });
+  return Object.keys(r).filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k)).sort()
+    .flatMap((k) => (typeof r[k] === "object" ? r[k].slots ?? [] : []));
 }

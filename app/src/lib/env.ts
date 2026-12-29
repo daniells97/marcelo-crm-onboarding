@@ -16,6 +16,15 @@ const schema = z.object({
   N8N_BASE_URL: z.string().url().optional(),
   N8N_ACCESOS_TABLE_ID: z.string().default("EixKJS9juzT56Xx5"),
   CRON_SECRET: z.string().min(16).optional(),
+  // La app OAuth no tiene locations.write: PUT /locations/:id usa un Private Integration Token.
+  GHL_LOCATIONS_PIT: z.string().optional(),
+  OPENAI_API_KEY: z.string().optional(),
+  OPENAI_MODEL: z.string().default("gpt-4.1-mini"),
+  PDFSHIFT_API_KEY: z.string().optional(),
+  PDFSHIFT_BASIC_USER: z.string().optional(),
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
+  GOOGLE_REFRESH_TOKEN: z.string().optional(),
   // Mientras n8n siga en uso: copiar cada token renovado a la Data Table "Accesos".
   GHL_MIRROR_TO_N8N: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
   // Renovar el token de agencia cuando le quede menos de este margen.

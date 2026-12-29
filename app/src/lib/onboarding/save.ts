@@ -87,9 +87,9 @@ export async function syncToGhl(input: SaveInput): Promise<{ logoUrl?: string }>
     if (input.facebook) social.facebookUrl = input.facebook;
     if (Object.keys(social).length) body.social = social;
     if (Object.keys(body).length) {
-      // n8n usaba aquí un token pit- fijo; ahora va con el token OAuth de la subcuenta.
-      await updateLocationBusiness(loc, body);
-      results.business = "ok";
+      // n8n tenía el token pit- escrito en el nodo; aquí viene de GHL_LOCATIONS_PIT.
+      try { await updateLocationBusiness(loc, body); results.business = "ok"; }
+      catch (e) { results.business = "error"; await logEvent(loc, "ghl_business", "error", { campos: Object.keys(body) }, e); }
     }
   }
 

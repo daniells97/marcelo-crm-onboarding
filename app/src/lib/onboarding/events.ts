@@ -1,4 +1,5 @@
 import { db, schema } from "@/db";
+import { GhlError } from "@/lib/ghl/errors";
 
 type Status = "ok" | "error" | "skipped";
 
@@ -9,7 +10,9 @@ export async function logEvent(
   try {
     await db().insert(schema.onboardingEvents).values({
       locationId, type, status, detail,
-      error: error === undefined ? null : error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+      error: error === undefined ? null
+        : error instanceof GhlError ? `${error.message} ${JSON.stringify(error.body).slice(0, 800)}`
+        : error instanceof Error ? `${error.name}: ${error.message}` : String(error),
     });
   } catch (e) {
     // El log nunca debe tumbar el flujo principal.

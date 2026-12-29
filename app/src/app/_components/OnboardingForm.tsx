@@ -106,7 +106,8 @@ export function OnboardingForm({ locationId }: { locationId: string }) {
   if (state === "done") return (
     <div className="card"><h1>¡Listo{contact ? `, ${contact}` : ""}!</h1>
       <p className="muted">Recibimos tu información. Estamos configurando tu cuenta.</p>
-      <button className="secondary" onClick={() => { setStep(0); setState("ready"); }}>Revisar mis respuestas</button>
+      <Connections locationId={locationId} />
+      <div className="actions"><button className="secondary" onClick={() => { setStep(0); setState("ready"); }}>Revisar mis respuestas</button></div>
     </div>
   );
 
@@ -144,6 +145,34 @@ export function OnboardingForm({ locationId }: { locationId: string }) {
           <button type="submit" disabled={state === "saving"}>{state === "saving" ? "Guardando…" : last ? "Finalizar" : "Siguiente"}</button>
         </div>
       </form>
+    </div>
+  );
+}
+
+type Check = { status?: string; mensaje?: string; proveedor?: string | null; pagina?: string; regalo?: string };
+
+/** Verificaciones que antes disparaba el formulario contra el webhook onboarding-process. */
+function Connections({ locationId }: { locationId: string }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [res, setRes] = useState<Record<string, Check>>({});
+  const run = async (trigger: "verificar_calendario" | "verificar_redes") => {
+    setBusy(trigger);
+    try {
+      const r = await fetch("/api/onboarding/process", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ locationId, trigger }) });
+      const j = (await r.json()) as Check;
+      setRes((x) => ({ ...x, [trigger]: j }));
+    } catch { setRes((x) => ({ ...x, [trigger]: { mensaje: "No pudimos verificar. Intenta de nuevo." } })); }
+    setBusy(null);
+  };
+  const cal = res.verificar_calendario, fb = res.verificar_redes;
+  return (
+    <div style={{ marginTop: 20 }}>
+      <label>Videollamadas</label>
+      <button type="button" disabled={busy !== null} onClick={() => run("verificar_calendario")}>{busy === "verificar_calendario" ? "Verificando…" : "Verificar Zoom / Teams / Meet"}</button>
+      {cal && <p className={cal.status === "ok" ? "muted" : "error"}>{cal.mensaje}</p>}
+      <label>Facebook</label>
+      <button type="button" disabled={busy !== null} onClick={() => run("verificar_redes")}>{busy === "verificar_redes" ? "Verificando…" : "Verificar página de Facebook"}</button>
+      {fb && <p className={fb.status === "ok" ? "muted" : "error"}>{fb.status === "ok" ? `Conectada: ${fb.pagina}. ${fb.regalo === "generando" ? "Estamos preparando tu regalo." : ""}` : fb.mensaje}</p>}
     </div>
   );
 }

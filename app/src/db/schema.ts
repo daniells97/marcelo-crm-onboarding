@@ -30,6 +30,9 @@ export const locations = pgTable("locations", {
   locationId: text("location_id").primaryKey(),
   name: text("name"),
   contactName: text("contact_name"),
+  calendarId: text("calendar_id"),
+  conferencingProvider: text("conferencing_provider"),
+  facebookPage: jsonb("facebook_page").$type<{ id: string; name: string; picture?: string }>(),
   ...timestamps,
 });
 
@@ -56,3 +59,19 @@ export const onboardingEvents = pgTable("onboarding_events", {
   error: text("error"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index("onboarding_events_location_idx").on(t.locationId, t.createdAt)]);
+
+export const leadMagnetStatus = pgEnum("lead_magnet_status", ["pending", "running", "done", "error"]);
+
+/** Guía "regalo" generada con IA para cada subcuenta. */
+export const leadMagnets = pgTable("lead_magnets", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  locationId: text("location_id").notNull()
+    .references(() => locations.locationId, { onDelete: "cascade" }),
+  status: leadMagnetStatus("status").notNull().default("pending"),
+  content: jsonb("content").$type<Record<string, string>>(),
+  html: text("html"),
+  pdfUrl: text("pdf_url"),
+  driveFileId: text("drive_file_id"),
+  error: text("error"),
+  ...timestamps,
+}, (t) => [index("lead_magnets_location_idx").on(t.locationId, t.createdAt)]);
