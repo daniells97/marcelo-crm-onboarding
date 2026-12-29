@@ -79,7 +79,7 @@ const REUNION: Record<string, string> = {
   "google meet": "google_conference", googlemeet: "google_conference", google_conference: "google_conference",
   zoom: "zoom_conference", zoom_conference: "zoom_conference",
   "microsoft teams": "ms_teams_conference", teams: "ms_teams_conference", ms_teams_conference: "ms_teams_conference",
-  "llamada telefonica": "outbound_call", "llamada telefónica": "outbound_call", phone: "outbound_call", outbound_call: "outbound_call",
+  "llamada telefonica": "outbound_call", "llamada telefónica": "outbound_call", telefono: "outbound_call", phone: "outbound_call", outbound_call: "outbound_call",
   presencial: "physical", physical: "physical", custom: "custom",
 };
 export const normalizeReunion = (v?: string) => REUNION[(v ?? "").trim().toLowerCase()] ?? "google_conference";

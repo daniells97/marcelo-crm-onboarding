@@ -38,6 +38,21 @@ export async function saveToDb(input: SaveInput) {
   await logEvent(input.locationId, "save", "ok", { fields: Object.keys(patch), completo: input.formulario_completo });
 }
 
+/**
+ * Si el logo viene en base64 lo sube a Medios de GHL y devuelve el input con la URL.
+ * Se hace antes de responder para que el formulario reciba la URL y no reenvíe el archivo.
+ */
+export async function uploadLogoIfNeeded(input: SaveInput): Promise<SaveInput> {
+  const m = input.logo?.match(DATA_URI);
+  if (!m) return input;
+  const mime = m[1]!;
+  const ext = mime.split("/")[1]!.replace("svg+xml", "svg").replace("jpeg", "jpg");
+  const blob = new Blob([Buffer.from(m[3]!.replace(/\s/g, ""), "base64")], { type: mime });
+  const logoUrl = await uploadMedia(input.locationId, blob, `logo_${input.locationId}.${ext}`);
+  await logEvent(input.locationId, "logo_upload", "ok", { logoUrl });
+  return { ...input, logo: logoUrl };
+}
+
 /** Refleja lo guardado en GHL (valores personalizados, logo y datos del negocio). */
 export async function syncToGhl(input: SaveInput): Promise<{ logoUrl?: string }> {
   const loc = input.locationId;
@@ -45,23 +60,13 @@ export async function syncToGhl(input: SaveInput): Promise<{ logoUrl?: string }>
   const byName = new Map<string, CustomValue>(cvs.map((cv) => [cv.name, cv]));
   const results: Record<string, string> = {};
 
-  // 1. Logo: si viene en base64 se sube a Medios y se guarda la URL.
-  let logoUrl: string | undefined;
-  const m = input.logo?.match(DATA_URI);
-  if (m) {
-    const mime = m[1]!;
-    const ext = mime.split("/")[1]!.replace("svg+xml", "svg").replace("jpeg", "jpg");
-    const blob = new Blob([Buffer.from(m[3]!.replace(/\s/g, ""), "base64")], { type: mime });
-    logoUrl = await uploadMedia(loc, blob, `logo_${loc}.${ext}`);
-    await db().update(schema.onboardingResponses)
-      .set({ data: sql`${schema.onboardingResponses.data} || ${JSON.stringify({ logo: logoUrl })}::jsonb` })
-      .where(eq(schema.onboardingResponses.locationId, loc));
-  }
+  // 1. El logo ya llega como URL (uploadLogoIfNeeded corre antes de responder).
+  const logoUrl = input.logo?.startsWith("http") ? input.logo : undefined;
 
   // 2. Valores personalizados (solo los enviados y no vacíos, como en n8n).
   const updates: [string, string][] = [];
   for (const f of FIELDS) {
-    const v = f.key === "logo" ? (logoUrl ?? (input.logo?.startsWith("data:") ? undefined : input.logo)) : input[f.key];
+    const v = f.key === "logo" ? logoUrl : input[f.key];
     if (v !== undefined && v !== "") updates.push([f.cv, v]);
   }
   if (input.validador_paso && input.validador_valor) updates.push([VALIDATORS[input.validador_paso], input.validador_valor]);
@@ -94,6 +99,6 @@ export async function syncToGhl(input: SaveInput): Promise<{ logoUrl?: string }>
   }
 
   const failed = Object.values(results).includes("error");
-  await logEvent(loc, "ghl_sync", failed ? "error" : "ok", { results, logo: Boolean(logoUrl) });
+  await logEvent(loc, "ghl_sync", failed ? "error" : "ok", { results });
   return { logoUrl };
 }

@@ -4,7 +4,7 @@ import { errorResponse } from "@/lib/http";
 import { logEvent } from "@/lib/onboarding/events";
 import { saveSchema } from "@/lib/onboarding/fields";
 import { ensureCalendar } from "@/lib/onboarding/calendar";
-import { saveToDb, syncToGhl } from "@/lib/onboarding/save";
+import { saveToDb, syncToGhl, uploadLogoIfNeeded } from "@/lib/onboarding/save";
 
 export const dynamic = "force-dynamic";
 
@@ -14,10 +14,11 @@ export async function POST(req: NextRequest) {
   try {
     const raw = (await req.json()) as Record<string, unknown>;
     loc = typeof raw.locationId === "string" ? raw.locationId : null;
-    const input = saveSchema.parse(raw);
+    const parsed = saveSchema.parse(raw);
 
     // Valida que la subcuenta esté activa/autorizada antes de aceptar datos.
-    await getLocationToken(input.locationId);
+    await getLocationToken(parsed.locationId);
+    const input = await uploadLogoIfNeeded(parsed);
     await saveToDb(input);
 
     // La sincronización con GHL corre después de responder (como hacía n8n).
@@ -31,7 +32,10 @@ export async function POST(req: NextRequest) {
       }
     });
 
-    return NextResponse.json({ success: true, message: "Datos guardados" });
+    return NextResponse.json({
+      success: true, message: "Datos guardados",
+      ...(input.logo !== parsed.logo ? { logoUrl: input.logo } : {}),
+    });
   } catch (e) {
     return errorResponse(e, loc);
   }

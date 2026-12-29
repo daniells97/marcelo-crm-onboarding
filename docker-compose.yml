@@ -3,7 +3,13 @@ name: marcelo-crm
 services:
   app:
     container_name: marcelo-crm-app
-    build: ./app
+    build:
+      context: ./app
+      # Variables públicas del portal: Next las incrusta al compilar.
+      args:
+        NEXT_PUBLIC_CRM_URL: ${NEXT_PUBLIC_CRM_URL:-}
+        NEXT_PUBLIC_SUPPORT_WHATSAPP: ${NEXT_PUBLIC_SUPPORT_WHATSAPP:-}
+        NEXT_PUBLIC_ASSISTANT_ENABLED: ${NEXT_PUBLIC_ASSISTANT_ENABLED:-false}
     image: marcelo-crm-app:latest
     restart: unless-stopped
     env_file: .env
