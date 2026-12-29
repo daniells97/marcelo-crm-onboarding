@@ -46,6 +46,14 @@ const STEPS: { title: string; fields: Field[] }[] = [
   ] },
 ];
 
+// GHL puede tener valores guardados con otro formato (p. ej. "googlemeet", "si").
+const ALIASES: Record<string, Record<string, string>> = {
+  cal_reunion: { googlemeet: "Google Meet", zoom: "Zoom", teams: "Microsoft Teams", phone: "Llamada telefonica", custom: "Presencial" },
+  cal_gestion: { si: "Si, sin problema", "sí": "Si, sin problema", true: "Si, sin problema", no: "No", false: "No" },
+  cal_max_dia: { "0": "Sin limite" },
+};
+const normalize = (k: string, v: string) => ALIASES[k]?.[v.trim().toLowerCase()] ?? v;
+
 const DEFAULTS: Data = { color_primario: "#039be5", color_secundario: "#00ccff", cal_duracion: "30", cal_reunion: "Google Meet", cal_max_dia: "Sin limite", cal_gestion: "Si, sin problema", tono: "profesional" };
 
 export function OnboardingForm({ locationId }: { locationId: string }) {
@@ -61,7 +69,7 @@ export function OnboardingForm({ locationId }: { locationId: string }) {
         const j = await r.json();
         if (!j.ok) { setError(j.mensaje ?? "No pudimos cargar tu información."); setState("fatal"); return; }
         const loaded: Data = {};
-        for (const s of STEPS) for (const f of s.fields) if (j[f.key]) loaded[f.key] = String(j[f.key]);
+        for (const s of STEPS) for (const f of s.fields) if (j[f.key]) loaded[f.key] = normalize(f.key, String(j[f.key]));
         setData((d) => ({ ...d, ...loaded }));
         setContact(j.nombre_contacto?.trim() ?? "");
         setState(j.completed ? "done" : "ready");

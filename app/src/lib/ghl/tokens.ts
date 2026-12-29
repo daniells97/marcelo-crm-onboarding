@@ -60,10 +60,44 @@ export async function refreshAgencyToken(): Promise<string> {
       refresh_token: decrypt(row.refreshToken),
       user_type: "Company",
     });
-    await storeAgencyTokens({ ...t, refresh_token: t.refresh_token ?? decrypt(row.refreshToken) });
+    const refresh_token = t.refresh_token ?? decrypt(row.refreshToken);
+    await storeAgencyTokens({ ...t, refresh_token });
+    if (e.GHL_MIRROR_TO_N8N) await mirrorToN8n(t.access_token, refresh_token);
     return t.access_token;
   })().finally(() => { refreshing = null; });
   return refreshing;
+}
+
+/** Copia el token renovado a la Data Table "Accesos" de n8n (convivencia). */
+async function mirrorToN8n(access_token: string, refresh_token: string) {
+  const e = env();
+  try {
+    const res = await fetch(`${e.N8N_BASE_URL}/api/v1/data-tables/${e.N8N_ACCESOS_TABLE_ID}/rows/update`, {
+      method: "PATCH",
+      headers: { "X-N8N-API-KEY": e.N8N_API_KEY ?? "", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        filter: { filters: [{ columnName: "id", condition: "eq", value: 1 }] },
+        data: { access_token, refresh_token },
+      }),
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`n8n ${res.status} ${await res.text()}`);
+  } catch (err) {
+    // No es fatal: el token ya quedó guardado en nuestra BD.
+    console.error("[tokens] no se pudo copiar el token a n8n Accesos", err);
+  }
+}
+
+/** Renueva el token de agencia si vence dentro del margen configurado. */
+export async function refreshAgencyTokenIfDue(): Promise<"renovado" | "vigente" | "sin_token"> {
+  const e = env();
+  if (e.GHL_TOKEN_SOURCE !== "db") return "vigente";
+  const [row] = await db().select({ expiresAt: schema.ghlAgencyTokens.expiresAt }).from(schema.ghlAgencyTokens)
+    .where(eq(schema.ghlAgencyTokens.companyId, e.GHL_COMPANY_ID));
+  if (!row) return "sin_token";
+  if (row.expiresAt.getTime() - e.GHL_REFRESH_MARGIN_MIN * 60_000 > Date.now()) return "vigente";
+  await refreshAgencyToken();
+  return "renovado";
 }
 
 async function agencyTokenFromN8n(): Promise<string> {

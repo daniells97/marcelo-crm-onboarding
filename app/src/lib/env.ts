@@ -16,6 +16,10 @@ const schema = z.object({
   N8N_BASE_URL: z.string().url().optional(),
   N8N_ACCESOS_TABLE_ID: z.string().default("EixKJS9juzT56Xx5"),
   CRON_SECRET: z.string().min(16).optional(),
+  // Mientras n8n siga en uso: copiar cada token renovado a la Data Table "Accesos".
+  GHL_MIRROR_TO_N8N: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
+  // Renovar el token de agencia cuando le quede menos de este margen.
+  GHL_REFRESH_MARGIN_MIN: z.coerce.number().int().min(5).default(120),
 });
 
 export type Env = z.infer<typeof schema>;
