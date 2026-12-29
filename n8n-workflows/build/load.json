@@ -1,0 +1,121 @@
+{
+ "name": "Onboarding load",
+ "nodes": [
+  {
+   "id": "7d486556-f9f5-553a-a5df-ff7e1e4d1566",
+   "name": "Webhook",
+   "type": "n8n-nodes-base.webhook",
+   "typeVersion": 2,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {
+    "path": "onboarding-load",
+    "responseMode": "responseNode",
+    "options": {}
+   },
+   "webhookId": "15b96f76-7238-48f7-9750-650e9a4b3cf8"
+  },
+  {
+   "id": "dbd7e6dd-d590-5394-9478-ea809d46abfd",
+   "name": "Accesos",
+   "type": "n8n-nodes-base.dataTable",
+   "typeVersion": 1.1,
+   "position": [
+    220,
+    0
+   ],
+   "parameters": {
+    "operation": "get",
+    "dataTableId": {
+     "__rl": true,
+     "value": "EixKJS9juzT56Xx5",
+     "mode": "id"
+    }
+   }
+  },
+  {
+   "id": "3fe94fb5-1f1e-569e-9cad-c42706335179",
+   "name": "Cargar onboarding",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    440,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// ─── Núcleo compartido (se antepone a cada nodo Code al generar los flujos) ───\n// No editar en n8n: editar aquí y regenerar con build.py.\nconst GHL = 'https://services.leadconnectorhq.com';\nconst COMPANY_ID = '5OQpt7Ptle5fupDC3pRY';\nconst LOC_RE = /^[A-Za-z0-9]{10,40}$/;\nconst helpers = this.helpers;\n\n/** Error de negocio con el mismo formato que entiende el portal: { ok:false, estado, mensaje }. */\nclass Fallo extends Error {\n  constructor(estado, mensaje, detalle) { super(mensaje); this.estado = estado; this.detalle = detalle; }\n}\n\nconst limpiarLoc = (v) => String(v || '').replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '');\n\nasync function ghl(method, path, { token, body, query, form, version = '2021-07-28' } = {}) {\n  const opts = {\n    method, url: GHL + path, qs: query, returnFullResponse: true, ignoreHttpStatusErrors: true, json: true,\n    headers: { Authorization: `Bearer ${token}`, Version: version, Accept: 'application/json' },\n  };\n  if (form) {\n    opts.json = false;\n    opts.body = Object.entries(form).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n    opts.headers['Content-Type'] = 'application/x-www-form-urlencoded';\n  } else if (body !== undefined) {\n    // El cuerpo viaja como objeto: comillas, saltos de línea y emojis ya no rompen el JSON.\n    opts.body = body;\n    opts.headers['Content-Type'] = 'application/json';\n  }\n  const r = await helpers.httpRequest(opts);\n  let data = r.body;\n  if (typeof data === 'string') { try { data = JSON.parse(data); } catch (_) { /* texto plano */ } }\n  if (r.statusCode >= 400) {\n    const e = new Error(`GHL ${method} ${path} → ${r.statusCode}`);\n    e.status = r.statusCode; e.body = data;\n    throw e;\n  }\n  return data;\n}\n\nfunction clasificar(e) {\n  if (e instanceof Fallo) return { ok: false, estado: e.estado, mensaje: e.message };\n  const raw = `${e && e.status} ${JSON.stringify((e && e.body) || '')} ${(e && e.message) || ''}`;\n  if (raw.includes('Location is not active'))\n    return { ok: false, estado: 'cuenta_inactiva', mensaje: 'Tu cuenta está pausada. Regulariza tu suscripción para continuar con la configuración.' };\n  if (/\\b(401|403)\\b|Unauthorized/i.test(raw))\n    return { ok: false, estado: 'sin_autorizacion', mensaje: 'Tu cuenta aún no tiene la integración habilitada. Contáctanos para activarla.' };\n  if (/\\b(400|404|422)\\b.*location|\\b404\\b|not found/i.test(raw))\n    return { ok: false, estado: 'cuenta_no_encontrada', mensaje: 'No encontramos tu cuenta. Verifica que el enlace sea el correcto.' };\n  return { ok: false, estado: 'error_desconocido', mensaje: 'No pudimos conectar con tu cuenta. Inténtalo de nuevo en unos minutos o escríbenos por soporte.' };\n}\n\n/** Token de la subcuenta a partir del token de agencia guardado en la Data Table \"Accesos\". */\nasync function tokenSubcuenta(loc) {\n  if (!LOC_RE.test(loc)) throw new Fallo('cuenta_no_encontrada', 'Este enlace está incompleto. Ábrelo desde el botón de tu cuenta de Marcelo CRM.');\n  const agencia = $('Accesos').first().json.access_token;\n  if (!agencia) throw new Error('La Data Table Accesos no tiene access_token');\n  const r = await ghl('POST', '/oauth/locationToken', { token: agencia, form: { companyId: COMPANY_ID, locationId: loc } });\n  if (!r || !r.access_token) throw new Error('GHL no devolvió token para la subcuenta');\n  return r.access_token;\n}\n\n// ─── Filtro del snapshot ───────────────────────────────────────────────────\n// Valores personalizados que el snapshot de Marcelo CRM debe traer para que el\n// onboarding funcione. Sin snapshot → se bloquea con un aviso claro (antes el\n// formulario parecía funcionar pero no guardaba nada). Snapshot de una versión\n// anterior (faltan algunos) → se crean automáticamente los que faltan.\nconst SNAPSHOT = [\n  'onboarding_nombre_empresa', 'onboarding_sector', 'onboarding_producto', 'onboarding_publico',\n  'onboarding_problema', 'onboarding_resultado', 'onboarding_diferenciador', 'onboarding_objecion', 'onboarding_cta',\n  'onboarding_tono', 'color primario', 'color secundario', 'logo',\n  'onboarding_email', 'onboarding_telefono', 'onboarding_sitio_web',\n  'instagram', 'facebook', 'whatsapp', 'meet',\n  'onboarding_cal_nombre', 'onboarding_cal_duracion', 'onboarding_cal_reunion', 'onboarding_cal_max_dia',\n  'onboarding_cal_gestion', 'onboarding_cal_omitir', 'onboarding_cal_id',\n  'validador_correo', 'validador_whatsapp', 'validador_redes', 'validador_dominio',\n  'palabra_clave', 'contenido_regalo', 'mensaje_bienvenida',\n];\n// Marcadores propios del snapshot: si no hay ninguno, la plantilla no se aplicó.\nconst MARCADORES = ['onboarding_nombre_empresa', 'onboarding_sector', 'onboarding_cal_nombre', 'validador_correo', 'validador_redes'];\n\nasync function asegurarSnapshot(token, loc) {\n  const r = await ghl('GET', `/locations/${loc}/customValues`, { token });\n  const by = {};\n  for (const v of (r && r.customValues) || []) if (!by[v.name]) by[v.name] = v;\n  const presentes = MARCADORES.filter((n) => by[n]).length;\n  if (presentes < 2) {\n    throw new Fallo('snapshot_pendiente',\n      'Estamos terminando de configurar tu cuenta. En cuanto quede lista podrás continuar aquí mismo. Si ya pasaron más de 24 horas, escríbenos por soporte.');\n  }\n  const creados = [];\n  for (const name of SNAPSHOT.filter((n) => !by[n])) {\n    const c = await ghl('POST', `/locations/${loc}/customValues`, { token, body: { name, value: ' ' } });\n    const cv = (c && c.customValue) || c;\n    by[name] = { id: cv.id, name, value: '' };\n    creados.push(name);\n  }\n  return { by, creados };\n}\n\nconst valor = (by, name) => String((by[name] && by[name].value) || '').trim();\nconst esSi = (v) => /^(s[ií]|true|yes)\\b/i.test(String(v || '').trim());\n\n// Onboarding load — GET /webhook/onboarding-load?loc=<locationId>\nconst q = $('Webhook').first().json.query || {};\nconst loc = limpiarLoc(q.loc);\n\ntry {\n  const token = await tokenSubcuenta(loc);\n  const { by, creados } = await asegurarSnapshot(token, loc);\n  const g = (n) => valor(by, n);\n\n  let nombre_contacto = '';\n  let nombre_cuenta = '';\n  try {\n    const { location } = await ghl('GET', `/locations/${loc}`, { token });\n    nombre_contacto = `${location.firstName || ''} ${location.lastName || ''}`.trim();\n    nombre_cuenta = location.name || '';\n  } catch (_) { /* el nombre es decorativo: no bloquea */ }\n\n  return [{ json: {\n    ok: true,\n    location_id: loc,\n    // Paso 1 — Identidad (si aún no lo llenó, se propone el nombre de la cuenta)\n    nombre_empresa: g('onboarding_nombre_empresa') || nombre_cuenta,\n    sector: g('onboarding_sector'),\n    producto: g('onboarding_producto'),\n    publico: g('onboarding_publico'),\n    // Paso 2 — Propuesta de valor\n    problema: g('onboarding_problema'),\n    resultado: g('onboarding_resultado'),\n    diferenciador: g('onboarding_diferenciador'),\n    objecion: g('onboarding_objecion'),\n    cta: g('onboarding_cta'),\n    // Paso 3 — Voz y marca\n    tono: g('onboarding_tono'),\n    color_primario: g('color primario'),\n    color_secundario: g('color secundario'),\n    logo: g('logo'),\n    // Paso 4 — Contacto\n    onboarding_email: g('onboarding_email'),\n    telefono: g('onboarding_telefono'),\n    sitio_web: g('onboarding_sitio_web'),\n    // Paso 5 — Canales (antes se leía \"onboarding_facebook\" pero se guardaba en \"facebook\")\n    instagram: g('instagram'),\n    whatsapp: g('whatsapp'),\n    facebook: g('facebook') || g('onboarding_facebook'),\n    meet: g('meet'),\n    // Paso 6 — Calendario\n    cal_nombre: g('onboarding_cal_nombre'),\n    cal_duracion: g('onboarding_cal_duracion'),\n    cal_reunion: g('onboarding_cal_reunion'),\n    cal_max_dia: g('onboarding_cal_max_dia'),\n    cal_gestion: g('onboarding_cal_gestion'),\n    cal_omitir: g('onboarding_cal_omitir'),\n    // Validadores de cada paso\n    validador_correo: g('validador_correo'),\n    validador_whatsapp: g('validador_whatsapp'),\n    validador_redes: g('validador_redes'),\n    validador_dominio: g('validador_dominio'),\n    nombre_contacto,\n    // El formulario cuenta como hecho cuando están todos sus campos obligatorios.\n    formulario_completo: ['onboarding_nombre_empresa', 'onboarding_sector', 'onboarding_producto', 'onboarding_publico',\n      'onboarding_resultado', 'onboarding_cta', 'onboarding_tono', 'onboarding_email', 'onboarding_telefono']\n      .every((n) => g(n) !== ''),\n    snapshot_completado: creados,\n  } }];\n} catch (e) {\n  return [{ json: { ...clasificar(e), location_id: loc || null } }];\n}\n"
+   }
+  },
+  {
+   "id": "beb82de9-d2d5-5d96-917f-25941d6fa86d",
+   "name": "Responder",
+   "type": "n8n-nodes-base.respondToWebhook",
+   "typeVersion": 1.1,
+   "position": [
+    660,
+    0
+   ],
+   "parameters": {
+    "options": {
+     "responseHeaders": {
+      "entries": [
+       {
+        "name": "Access-Control-Allow-Origin",
+        "value": "*"
+       },
+       {
+        "name": "Cache-Control",
+        "value": "no-store"
+       }
+      ]
+     }
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Webhook": {
+   "main": [
+    [
+     {
+      "node": "Accesos",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Accesos": {
+   "main": [
+    [
+     {
+      "node": "Cargar onboarding",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Cargar onboarding": {
+   "main": [
+    [
+     {
+      "node": "Responder",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1",
+  "errorWorkflow": "202aefc9-d3cd-4069-9535-b6b098090b8c",
+  "callerPolicy": "workflowsFromSameOwner",
+  "saveDataErrorExecution": "all",
+  "saveDataSuccessExecution": "all",
+  "saveManualExecutions": true
+ }
+}

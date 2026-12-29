@@ -1,0 +1,335 @@
+{
+ "name": "onboarding-save",
+ "nodes": [
+  {
+   "id": "7d486556-f9f5-553a-a5df-ff7e1e4d1566",
+   "name": "Webhook",
+   "type": "n8n-nodes-base.webhook",
+   "typeVersion": 2,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {
+    "path": "onboarding-save",
+    "responseMode": "responseNode",
+    "options": {},
+    "httpMethod": "POST"
+   },
+   "webhookId": "9851b9e5-0de2-426c-9acd-bfb1f032d36b"
+  },
+  {
+   "id": "dbd7e6dd-d590-5394-9478-ea809d46abfd",
+   "name": "Accesos",
+   "type": "n8n-nodes-base.dataTable",
+   "typeVersion": 1.1,
+   "position": [
+    220,
+    0
+   ],
+   "parameters": {
+    "operation": "get",
+    "dataTableId": {
+     "__rl": true,
+     "value": "EixKJS9juzT56Xx5",
+     "mode": "id"
+    }
+   }
+  },
+  {
+   "id": "d8b2e67e-1666-5b43-8859-98fb39d29797",
+   "name": "Preparar guardado",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    440,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// ─── Núcleo compartido (se antepone a cada nodo Code al generar los flujos) ───\n// No editar en n8n: editar aquí y regenerar con build.py.\nconst GHL = 'https://services.leadconnectorhq.com';\nconst COMPANY_ID = '5OQpt7Ptle5fupDC3pRY';\nconst LOC_RE = /^[A-Za-z0-9]{10,40}$/;\nconst helpers = this.helpers;\n\n/** Error de negocio con el mismo formato que entiende el portal: { ok:false, estado, mensaje }. */\nclass Fallo extends Error {\n  constructor(estado, mensaje, detalle) { super(mensaje); this.estado = estado; this.detalle = detalle; }\n}\n\nconst limpiarLoc = (v) => String(v || '').replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '');\n\nasync function ghl(method, path, { token, body, query, form, version = '2021-07-28' } = {}) {\n  const opts = {\n    method, url: GHL + path, qs: query, returnFullResponse: true, ignoreHttpStatusErrors: true, json: true,\n    headers: { Authorization: `Bearer ${token}`, Version: version, Accept: 'application/json' },\n  };\n  if (form) {\n    opts.json = false;\n    opts.body = Object.entries(form).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n    opts.headers['Content-Type'] = 'application/x-www-form-urlencoded';\n  } else if (body !== undefined) {\n    // El cuerpo viaja como objeto: comillas, saltos de línea y emojis ya no rompen el JSON.\n    opts.body = body;\n    opts.headers['Content-Type'] = 'application/json';\n  }\n  const r = await helpers.httpRequest(opts);\n  let data = r.body;\n  if (typeof data === 'string') { try { data = JSON.parse(data); } catch (_) { /* texto plano */ } }\n  if (r.statusCode >= 400) {\n    const e = new Error(`GHL ${method} ${path} → ${r.statusCode}`);\n    e.status = r.statusCode; e.body = data;\n    throw e;\n  }\n  return data;\n}\n\nfunction clasificar(e) {\n  if (e instanceof Fallo) return { ok: false, estado: e.estado, mensaje: e.message };\n  const raw = `${e && e.status} ${JSON.stringify((e && e.body) || '')} ${(e && e.message) || ''}`;\n  if (raw.includes('Location is not active'))\n    return { ok: false, estado: 'cuenta_inactiva', mensaje: 'Tu cuenta está pausada. Regulariza tu suscripción para continuar con la configuración.' };\n  if (/\\b(401|403)\\b|Unauthorized/i.test(raw))\n    return { ok: false, estado: 'sin_autorizacion', mensaje: 'Tu cuenta aún no tiene la integración habilitada. Contáctanos para activarla.' };\n  if (/\\b(400|404|422)\\b.*location|\\b404\\b|not found/i.test(raw))\n    return { ok: false, estado: 'cuenta_no_encontrada', mensaje: 'No encontramos tu cuenta. Verifica que el enlace sea el correcto.' };\n  return { ok: false, estado: 'error_desconocido', mensaje: 'No pudimos conectar con tu cuenta. Inténtalo de nuevo en unos minutos o escríbenos por soporte.' };\n}\n\n/** Token de la subcuenta a partir del token de agencia guardado en la Data Table \"Accesos\". */\nasync function tokenSubcuenta(loc) {\n  if (!LOC_RE.test(loc)) throw new Fallo('cuenta_no_encontrada', 'Este enlace está incompleto. Ábrelo desde el botón de tu cuenta de Marcelo CRM.');\n  const agencia = $('Accesos').first().json.access_token;\n  if (!agencia) throw new Error('La Data Table Accesos no tiene access_token');\n  const r = await ghl('POST', '/oauth/locationToken', { token: agencia, form: { companyId: COMPANY_ID, locationId: loc } });\n  if (!r || !r.access_token) throw new Error('GHL no devolvió token para la subcuenta');\n  return r.access_token;\n}\n\n// ─── Filtro del snapshot ───────────────────────────────────────────────────\n// Valores personalizados que el snapshot de Marcelo CRM debe traer para que el\n// onboarding funcione. Sin snapshot → se bloquea con un aviso claro (antes el\n// formulario parecía funcionar pero no guardaba nada). Snapshot de una versión\n// anterior (faltan algunos) → se crean automáticamente los que faltan.\nconst SNAPSHOT = [\n  'onboarding_nombre_empresa', 'onboarding_sector', 'onboarding_producto', 'onboarding_publico',\n  'onboarding_problema', 'onboarding_resultado', 'onboarding_diferenciador', 'onboarding_objecion', 'onboarding_cta',\n  'onboarding_tono', 'color primario', 'color secundario', 'logo',\n  'onboarding_email', 'onboarding_telefono', 'onboarding_sitio_web',\n  'instagram', 'facebook', 'whatsapp', 'meet',\n  'onboarding_cal_nombre', 'onboarding_cal_duracion', 'onboarding_cal_reunion', 'onboarding_cal_max_dia',\n  'onboarding_cal_gestion', 'onboarding_cal_omitir', 'onboarding_cal_id',\n  'validador_correo', 'validador_whatsapp', 'validador_redes', 'validador_dominio',\n  'palabra_clave', 'contenido_regalo', 'mensaje_bienvenida',\n];\n// Marcadores propios del snapshot: si no hay ninguno, la plantilla no se aplicó.\nconst MARCADORES = ['onboarding_nombre_empresa', 'onboarding_sector', 'onboarding_cal_nombre', 'validador_correo', 'validador_redes'];\n\nasync function asegurarSnapshot(token, loc) {\n  const r = await ghl('GET', `/locations/${loc}/customValues`, { token });\n  const by = {};\n  for (const v of (r && r.customValues) || []) if (!by[v.name]) by[v.name] = v;\n  const presentes = MARCADORES.filter((n) => by[n]).length;\n  if (presentes < 2) {\n    throw new Fallo('snapshot_pendiente',\n      'Estamos terminando de configurar tu cuenta. En cuanto quede lista podrás continuar aquí mismo. Si ya pasaron más de 24 horas, escríbenos por soporte.');\n  }\n  const creados = [];\n  for (const name of SNAPSHOT.filter((n) => !by[n])) {\n    const c = await ghl('POST', `/locations/${loc}/customValues`, { token, body: { name, value: ' ' } });\n    const cv = (c && c.customValue) || c;\n    by[name] = { id: cv.id, name, value: '' };\n    creados.push(name);\n  }\n  return { by, creados };\n}\n\nconst valor = (by, name) => String((by[name] && by[name].value) || '').trim();\nconst esSi = (v) => /^(s[ií]|true|yes)\\b/i.test(String(v || '').trim());\n\n// onboarding-save (1/2) — valida, asegura el snapshot y calcula qué cambió.\nconst b = $('Webhook').first().json.body || {};\nconst loc = limpiarLoc(b.locationId);\n\n// Campo del portal → valor personalizado de GHL\nconst MAPA = {\n  nombre_empresa: 'onboarding_nombre_empresa', sector: 'onboarding_sector', producto: 'onboarding_producto', publico: 'onboarding_publico',\n  problema: 'onboarding_problema', resultado: 'onboarding_resultado', diferenciador: 'onboarding_diferenciador',\n  objecion: 'onboarding_objecion', cta: 'onboarding_cta',\n  tono: 'onboarding_tono', color_primario: 'color primario', color_secundario: 'color secundario',\n  email: 'onboarding_email', telefono: 'onboarding_telefono', sitio_web: 'onboarding_sitio_web',\n  instagram: 'instagram', facebook: 'facebook', whatsapp: 'whatsapp', meet: 'meet',\n  cal_nombre: 'onboarding_cal_nombre', cal_duracion: 'onboarding_cal_duracion', cal_reunion: 'onboarding_cal_reunion',\n  cal_max_dia: 'onboarding_cal_max_dia', cal_gestion: 'onboarding_cal_gestion', cal_omitir: 'onboarding_cal_omitir',\n};\nconst VALIDADORES = { gmail: 'validador_correo', whatsapp: 'validador_whatsapp', redes: 'validador_redes', dominio: 'validador_dominio' };\nconst DATA_URI = /^data:(image\\/(png|jpe?g|webp|gif|svg\\+xml));base64,([A-Za-z0-9+/=\\s]+)$/;\n\ntry {\n  const token = await tokenSubcuenta(loc);\n  const { by } = await asegurarSnapshot(token, loc);\n  const updates = [];\n  const cambiar = (name, v) => {\n    const nuevo = String(v).trim().slice(0, 5000);\n    // Vacío = no se toca (protege lo ya guardado si el portal manda un borrador incompleto).\n    if (nuevo === '' || nuevo === valor(by, name)) return;\n    updates.push({ id: by[name].id, name, value: nuevo });\n  };\n\n  for (const [campo, cv] of Object.entries(MAPA)) {\n    if (b[campo] === undefined || b[campo] === null) continue;\n    cambiar(cv, typeof b[campo] === 'boolean' ? String(b[campo]) : b[campo]);\n  }\n  if (b.validador_paso && VALIDADORES[b.validador_paso] && ['si', 'no'].includes(b.validador_valor)) {\n    cambiar(VALIDADORES[b.validador_paso], b.validador_valor);\n  }\n\n  // Logo: base64 → se sube a Medios en el nodo siguiente; URL → se guarda tal cual.\n  let binary;\n  const logo = String(b.logo || '').trim();\n  const m = logo.match(DATA_URI);\n  if (m) {\n    const buf = Buffer.from(m[3].replace(/\\s/g, ''), 'base64');\n    if (buf.length > 5 * 1024 * 1024) throw new Fallo('datos_invalidos', 'El logo pesa más de 5 MB. Sube una imagen más liviana.');\n    const ext = m[2].replace('svg+xml', 'svg').replace('jpeg', 'jpg');\n    binary = { logo: await helpers.prepareBinaryData(buf, `logo_${loc}.${ext}`, m[1]) };\n  } else if (/^https?:\\/\\//.test(logo)) {\n    cambiar('logo', logo);\n  }\n\n  const out = {\n    ok: true, loc, token, updates,\n    logoNuevo: Boolean(binary), logoId: by.logo.id,\n    formulario_completo: b.formulario_completo === true || b.formulario_completo === 'true',\n    cal_omitir: esSi(b.cal_omitir),\n  };\n  return [binary ? { json: out, binary } : { json: out }];\n} catch (e) {\n  return [{ json: { ...clasificar(e), loc } }];\n}\n"
+   }
+  },
+  {
+   "id": "af51257d-55f3-55da-8505-d7649799094e",
+   "name": "¿Logo nuevo?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.2,
+   "position": [
+    660,
+    0
+   ],
+   "parameters": {
+    "conditions": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "loose",
+      "version": 2
+     },
+     "conditions": [
+      {
+       "id": "f2eeb5a2-0c5c-52a8-a7e4-f46e9aad0daf",
+       "leftValue": "={{ $json.logoNuevo }}",
+       "rightValue": "",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "e52ad2cf-c45f-5416-a416-ee690233c61e",
+   "name": "Subir logo",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    880,
+    -160
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "https://services.leadconnectorhq.com/medias/upload-file",
+    "sendHeaders": true,
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "Authorization",
+       "value": "=Bearer {{ $json.token }}"
+      },
+      {
+       "name": "Version",
+       "value": "2021-07-28"
+      }
+     ]
+    },
+    "sendBody": true,
+    "contentType": "multipart-form-data",
+    "bodyParameters": {
+     "parameters": [
+      {
+       "name": "hosted",
+       "value": "false"
+      },
+      {
+       "parameterType": "formBinaryData",
+       "name": "file",
+       "inputDataFieldName": "logo"
+      }
+     ]
+    },
+    "options": {
+     "timeout": 60000
+    }
+   },
+   "onError": "continueRegularOutput",
+   "retryOnFail": true,
+   "maxTries": 2
+  },
+  {
+   "id": "dff4d5ba-d14b-57a4-9501-004f5bc338e5",
+   "name": "Guardar en GHL",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1100,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// ─── Núcleo compartido (se antepone a cada nodo Code al generar los flujos) ───\n// No editar en n8n: editar aquí y regenerar con build.py.\nconst GHL = 'https://services.leadconnectorhq.com';\nconst COMPANY_ID = '5OQpt7Ptle5fupDC3pRY';\nconst LOC_RE = /^[A-Za-z0-9]{10,40}$/;\nconst helpers = this.helpers;\n\n/** Error de negocio con el mismo formato que entiende el portal: { ok:false, estado, mensaje }. */\nclass Fallo extends Error {\n  constructor(estado, mensaje, detalle) { super(mensaje); this.estado = estado; this.detalle = detalle; }\n}\n\nconst limpiarLoc = (v) => String(v || '').replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '');\n\nasync function ghl(method, path, { token, body, query, form, version = '2021-07-28' } = {}) {\n  const opts = {\n    method, url: GHL + path, qs: query, returnFullResponse: true, ignoreHttpStatusErrors: true, json: true,\n    headers: { Authorization: `Bearer ${token}`, Version: version, Accept: 'application/json' },\n  };\n  if (form) {\n    opts.json = false;\n    opts.body = Object.entries(form).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n    opts.headers['Content-Type'] = 'application/x-www-form-urlencoded';\n  } else if (body !== undefined) {\n    // El cuerpo viaja como objeto: comillas, saltos de línea y emojis ya no rompen el JSON.\n    opts.body = body;\n    opts.headers['Content-Type'] = 'application/json';\n  }\n  const r = await helpers.httpRequest(opts);\n  let data = r.body;\n  if (typeof data === 'string') { try { data = JSON.parse(data); } catch (_) { /* texto plano */ } }\n  if (r.statusCode >= 400) {\n    const e = new Error(`GHL ${method} ${path} → ${r.statusCode}`);\n    e.status = r.statusCode; e.body = data;\n    throw e;\n  }\n  return data;\n}\n\nfunction clasificar(e) {\n  if (e instanceof Fallo) return { ok: false, estado: e.estado, mensaje: e.message };\n  const raw = `${e && e.status} ${JSON.stringify((e && e.body) || '')} ${(e && e.message) || ''}`;\n  if (raw.includes('Location is not active'))\n    return { ok: false, estado: 'cuenta_inactiva', mensaje: 'Tu cuenta está pausada. Regulariza tu suscripción para continuar con la configuración.' };\n  if (/\\b(401|403)\\b|Unauthorized/i.test(raw))\n    return { ok: false, estado: 'sin_autorizacion', mensaje: 'Tu cuenta aún no tiene la integración habilitada. Contáctanos para activarla.' };\n  if (/\\b(400|404|422)\\b.*location|\\b404\\b|not found/i.test(raw))\n    return { ok: false, estado: 'cuenta_no_encontrada', mensaje: 'No encontramos tu cuenta. Verifica que el enlace sea el correcto.' };\n  return { ok: false, estado: 'error_desconocido', mensaje: 'No pudimos conectar con tu cuenta. Inténtalo de nuevo en unos minutos o escríbenos por soporte.' };\n}\n\n/** Token de la subcuenta a partir del token de agencia guardado en la Data Table \"Accesos\". */\nasync function tokenSubcuenta(loc) {\n  if (!LOC_RE.test(loc)) throw new Fallo('cuenta_no_encontrada', 'Este enlace está incompleto. Ábrelo desde el botón de tu cuenta de Marcelo CRM.');\n  const agencia = $('Accesos').first().json.access_token;\n  if (!agencia) throw new Error('La Data Table Accesos no tiene access_token');\n  const r = await ghl('POST', '/oauth/locationToken', { token: agencia, form: { companyId: COMPANY_ID, locationId: loc } });\n  if (!r || !r.access_token) throw new Error('GHL no devolvió token para la subcuenta');\n  return r.access_token;\n}\n\n// ─── Filtro del snapshot ───────────────────────────────────────────────────\n// Valores personalizados que el snapshot de Marcelo CRM debe traer para que el\n// onboarding funcione. Sin snapshot → se bloquea con un aviso claro (antes el\n// formulario parecía funcionar pero no guardaba nada). Snapshot de una versión\n// anterior (faltan algunos) → se crean automáticamente los que faltan.\nconst SNAPSHOT = [\n  'onboarding_nombre_empresa', 'onboarding_sector', 'onboarding_producto', 'onboarding_publico',\n  'onboarding_problema', 'onboarding_resultado', 'onboarding_diferenciador', 'onboarding_objecion', 'onboarding_cta',\n  'onboarding_tono', 'color primario', 'color secundario', 'logo',\n  'onboarding_email', 'onboarding_telefono', 'onboarding_sitio_web',\n  'instagram', 'facebook', 'whatsapp', 'meet',\n  'onboarding_cal_nombre', 'onboarding_cal_duracion', 'onboarding_cal_reunion', 'onboarding_cal_max_dia',\n  'onboarding_cal_gestion', 'onboarding_cal_omitir', 'onboarding_cal_id',\n  'validador_correo', 'validador_whatsapp', 'validador_redes', 'validador_dominio',\n  'palabra_clave', 'contenido_regalo', 'mensaje_bienvenida',\n];\n// Marcadores propios del snapshot: si no hay ninguno, la plantilla no se aplicó.\nconst MARCADORES = ['onboarding_nombre_empresa', 'onboarding_sector', 'onboarding_cal_nombre', 'validador_correo', 'validador_redes'];\n\nasync function asegurarSnapshot(token, loc) {\n  const r = await ghl('GET', `/locations/${loc}/customValues`, { token });\n  const by = {};\n  for (const v of (r && r.customValues) || []) if (!by[v.name]) by[v.name] = v;\n  const presentes = MARCADORES.filter((n) => by[n]).length;\n  if (presentes < 2) {\n    throw new Fallo('snapshot_pendiente',\n      'Estamos terminando de configurar tu cuenta. En cuanto quede lista podrás continuar aquí mismo. Si ya pasaron más de 24 horas, escríbenos por soporte.');\n  }\n  const creados = [];\n  for (const name of SNAPSHOT.filter((n) => !by[n])) {\n    const c = await ghl('POST', `/locations/${loc}/customValues`, { token, body: { name, value: ' ' } });\n    const cv = (c && c.customValue) || c;\n    by[name] = { id: cv.id, name, value: '' };\n    creados.push(name);\n  }\n  return { by, creados };\n}\n\nconst valor = (by, name) => String((by[name] && by[name].value) || '').trim();\nconst esSi = (v) => /^(s[ií]|true|yes)\\b/i.test(String(v || '').trim());\n\n// onboarding-save (2/2) — escribe en GHL solo lo que cambió y responde de verdad.\nconst p = $('Preparar guardado').first().json;\nif (!p.ok) {\n  const { token: _t, ...err } = p;\n  return [{ json: err }];\n}\n\nconst updates = [...p.updates];\nconst avisos = [];\nlet logoUrl = null;\nif (p.logoNuevo) {\n  const subida = $('Subir logo').isExecuted ? $('Subir logo').first().json : null;\n  if (subida && subida.url) {\n    logoUrl = subida.url;\n    updates.push({ id: p.logoId, name: 'logo', value: logoUrl });\n  } else {\n    avisos.push('No pudimos subir el logo. Inténtalo con otra imagen (PNG o JPG).');\n  }\n}\n\nconst fallidos = [];\nfor (const u of updates) {\n  try {\n    await ghl('PUT', `/locations/${p.loc}/customValues/${u.id}`, { token: p.token, body: { name: u.name, value: u.value } });\n  } catch (e) {\n    fallidos.push(u.name);\n  }\n}\n\nif (updates.length && fallidos.length === updates.length) {\n  return [{ json: { ok: false, estado: 'error_desconocido', mensaje: 'No pudimos guardar tus datos. Inténtalo de nuevo en unos segundos.', loc: p.loc } }];\n}\nif (fallidos.length) avisos.push(`No se guardaron: ${fallidos.join(', ')}`);\n\nreturn [{ json: {\n  ok: true, success: true, loc: p.loc,\n  guardados: updates.length - fallidos.length,\n  logoUrl, avisos,\n  // Para el nodo que crea el calendario (no se envía al portal: lo filtra la respuesta).\n  crear_calendario: p.formulario_completo && !p.cal_omitir,\n} }];\n"
+   }
+  },
+  {
+   "id": "beb82de9-d2d5-5d96-917f-25941d6fa86d",
+   "name": "Responder",
+   "type": "n8n-nodes-base.respondToWebhook",
+   "typeVersion": 1.1,
+   "position": [
+    1320,
+    0
+   ],
+   "parameters": {
+    "options": {
+     "responseHeaders": {
+      "entries": [
+       {
+        "name": "Access-Control-Allow-Origin",
+        "value": "*"
+       },
+       {
+        "name": "Cache-Control",
+        "value": "no-store"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "24da56e3-36cd-5158-b013-9f6f82e689f9",
+   "name": "¿Crear calendario?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.2,
+   "position": [
+    1540,
+    0
+   ],
+   "parameters": {
+    "conditions": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "loose",
+      "version": 2
+     },
+     "conditions": [
+      {
+       "id": "1cd7972f-a02b-57d3-957e-eb06c89cdf32",
+       "leftValue": "={{ $json.crear_calendario }}",
+       "rightValue": "",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "08979b63-1265-5a16-bb17-8cb9deffa623",
+   "name": "Crear calendario",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    1760,
+    0
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "https://n8n.dimetrics.com.co/webhook/onboarding-process",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({ trigger: 'calendario', locationId: $json.loc }) }}",
+    "options": {
+     "timeout": 120000
+    }
+   },
+   "retryOnFail": true,
+   "maxTries": 2
+  }
+ ],
+ "connections": {
+  "Webhook": {
+   "main": [
+    [
+     {
+      "node": "Accesos",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Accesos": {
+   "main": [
+    [
+     {
+      "node": "Preparar guardado",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Preparar guardado": {
+   "main": [
+    [
+     {
+      "node": "¿Logo nuevo?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "¿Logo nuevo?": {
+   "main": [
+    [
+     {
+      "node": "Subir logo",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Guardar en GHL",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Subir logo": {
+   "main": [
+    [
+     {
+      "node": "Guardar en GHL",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Guardar en GHL": {
+   "main": [
+    [
+     {
+      "node": "Responder",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Responder": {
+   "main": [
+    [
+     {
+      "node": "¿Crear calendario?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "¿Crear calendario?": {
+   "main": [
+    [
+     {
+      "node": "Crear calendario",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1",
+  "errorWorkflow": "202aefc9-d3cd-4069-9535-b6b098090b8c",
+  "callerPolicy": "workflowsFromSameOwner",
+  "saveDataErrorExecution": "all",
+  "saveDataSuccessExecution": "all",
+  "saveManualExecutions": true
+ }
+}
