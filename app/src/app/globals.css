@@ -1,0 +1,17 @@
+:root { --brand: #4c55d2; --bg: #f6f7fb; --text: #1d2030; --muted: #6b7085; --err: #c62828; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+main { max-width: 640px; margin: 40px auto; padding: 0 16px; }
+.card { background: #fff; border-radius: 14px; padding: 28px; box-shadow: 0 2px 12px rgb(0 0 0 / .06); }
+h1 { font-size: 1.4rem; margin: 0 0 4px; } .muted { color: var(--muted); }
+.progress { height: 6px; background: #e4e6f0; border-radius: 3px; margin: 18px 0 24px; overflow: hidden; }
+.progress > div { height: 100%; background: var(--brand); transition: width .3s; }
+label { display: block; font-weight: 600; margin: 16px 0 6px; font-size: .95rem; }
+input, textarea, select { width: 100%; padding: 10px 12px; border: 1px solid #d5d8e3; border-radius: 8px; font: inherit; }
+input[type=color] { height: 44px; padding: 4px; } textarea { min-height: 80px; resize: vertical; }
+.row { display: flex; gap: 12px; } .row > * { flex: 1; }
+.actions { display: flex; justify-content: space-between; margin-top: 28px; gap: 12px; }
+button { padding: 11px 22px; border-radius: 8px; border: 0; font: inherit; font-weight: 600; cursor: pointer; background: var(--brand); color: #fff; }
+button.secondary { background: #e9eaf2; color: var(--text); } button:disabled { opacity: .6; cursor: default; }
+.error { color: var(--err); margin-top: 12px; } .check { display: flex; gap: 8px; align-items: center; font-weight: 400; }
+.check input { width: auto; } .logo-preview { max-height: 64px; margin-top: 8px; }
