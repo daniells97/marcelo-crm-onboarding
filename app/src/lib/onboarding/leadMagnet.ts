@@ -3,7 +3,6 @@ import { z } from "zod";
 import { db, schema } from "@/db";
 import { getCalendar, listCustomValues, listFacebookPages, updateCustomValue, uploadMedia } from "@/lib/ghl/client";
 import { chatJson } from "@/lib/integrations/openai";
-import { driveEnabled, uploadToDrive } from "@/lib/integrations/drive";
 import { htmlToPdf } from "@/lib/integrations/pdfshift";
 import { CAL_ID_CV, type OnboardingData } from "./fields";
 import { logEvent } from "./events";
@@ -82,7 +81,7 @@ export type FacebookCheck =
 
 /**
  * Rama "verificar_redes": si la página de Facebook está conectada, guarda la
- * página y lanza la generación del regalo (en segundo plano vía `runInBackground`).
+ * página y lanza la generación del regalo (PDF en Medios de GHL) (en segundo plano vía `runInBackground`).
  */
 export async function verifyFacebook(locationId: string, runInBackground: (fn: () => Promise<void>) => void): Promise<FacebookCheck> {
   const pages = await listFacebookPages(locationId);
@@ -143,12 +142,6 @@ export async function generateLeadMagnet(locationId: string, leadMagnetId: numbe
     const fileName = `LM Contenido regalo - ${content.titulo}-${content.tema}.pdf`.replace(/[\\/:*?"<>|]/g, "");
     const pdfUrl = await uploadMedia(locationId, new Blob([new Uint8Array(pdf)], { type: "application/pdf" }), fileName);
 
-    let driveFileId: string | undefined;
-    if (driveEnabled()) {
-      try { driveFileId = (await uploadToDrive(d.nombre_empresa || locationId, fileName, pdf)).fileId; }
-      catch (e) { await logEvent(locationId, "lead_magnet_drive", "error", undefined, e); }
-    }
-
     // Igual que n8n: palabra_clave fija "MARCELO"; textos de la IA.
     const byName = new Map(cvs.map((v) => [v.name, v]));
     for (const [name, value] of [["palabra_clave", "MARCELO"], ["contenido_regalo", content.contenido_regalo], ["mensaje_bienvenida", content.mensaje_bienvenida]] as const) {
@@ -157,8 +150,8 @@ export async function generateLeadMagnet(locationId: string, leadMagnetId: numbe
       else await logEvent(locationId, "lead_magnet", "skipped", { campo: name, motivo: "no_existe_en_ghl" });
     }
 
-    await set({ status: "done", pdfUrl, driveFileId: driveFileId ?? null, error: null });
-    await logEvent(locationId, "lead_magnet", "ok", { leadMagnetId, pdfUrl, drive: Boolean(driveFileId) });
+    await set({ status: "done", pdfUrl, error: null });
+    await logEvent(locationId, "lead_magnet", "ok", { leadMagnetId, pdfUrl });
   } catch (e) {
     await set({ status: "error", error: e instanceof Error ? e.message : String(e) });
     await logEvent(locationId, "lead_magnet", "error", { leadMagnetId }, e);

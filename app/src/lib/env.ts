@@ -22,9 +22,6 @@ const schema = z.object({
   OPENAI_MODEL: z.string().default("gpt-4.1-mini"),
   PDFSHIFT_API_KEY: z.string().optional(),
   PDFSHIFT_BASIC_USER: z.string().optional(),
-  GOOGLE_CLIENT_ID: z.string().optional(),
-  GOOGLE_CLIENT_SECRET: z.string().optional(),
-  GOOGLE_REFRESH_TOKEN: z.string().optional(),
   // Mientras n8n siga en uso: copiar cada token renovado a la Data Table "Accesos".
   GHL_MIRROR_TO_N8N: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
   // Renovar el token de agencia cuando le quede menos de este margen.

@@ -71,7 +71,6 @@ export const leadMagnets = pgTable("lead_magnets", {
   content: jsonb("content").$type<Record<string, string>>(),
   html: text("html"),
   pdfUrl: text("pdf_url"),
-  driveFileId: text("drive_file_id"),
   error: text("error"),
   ...timestamps,
 }, (t) => [index("lead_magnets_location_idx").on(t.locationId, t.createdAt)]);

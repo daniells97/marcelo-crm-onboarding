@@ -1,0 +1,1 @@
+ALTER TABLE "lead_magnets" DROP COLUMN "drive_file_id";
