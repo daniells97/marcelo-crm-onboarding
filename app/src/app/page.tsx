@@ -1,7 +1,8 @@
+import { cleanLocationId } from "@/lib/http";
 import { OnboardingForm } from "./_components/OnboardingForm";
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ loc?: string }> }) {
-  const { loc } = await searchParams;
+  const loc = cleanLocationId((await searchParams).loc);
   return (
     <main>
       {loc ? <OnboardingForm locationId={loc} /> : (

@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { errorResponse, LOCATION_ID } from "@/lib/http";
+import { cleanLocationId, errorResponse, LOCATION_ID } from "@/lib/http";
 import { loadOnboarding } from "@/lib/onboarding/load";
 import { VALIDATORS } from "@/lib/onboarding/fields";
 
@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 /** GET /api/onboarding/load?loc=<locationId>  (antes: webhook n8n onboarding-load) */
 export async function GET(req: NextRequest) {
-  const loc = req.nextUrl.searchParams.get("loc");
+  const loc = cleanLocationId(req.nextUrl.searchParams.get("loc"));
   if (!loc || !LOCATION_ID.test(loc)) {
     return NextResponse.json({ ok: false, estado: "cuenta_no_encontrada", mensaje: "Enlace inválido.", location_id: loc }, { status: 400 });
   }

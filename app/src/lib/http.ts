@@ -4,6 +4,9 @@ import { classifyError } from "@/lib/ghl/errors";
 
 export const LOCATION_ID = /^[A-Za-z0-9]{10,40}$/;
 
+/** Limpia el loc de un enlace copiado con basura alrededor ("Kkvs…8Y," o "**Kkvs…8Y**"). */
+export const cleanLocationId = (v?: string | null) => (v ?? "").trim().replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "");
+
 /** Error con la misma forma que devolvía n8n ("Clasificar errores"). */
 export function errorResponse(err: unknown, locationId: string | null) {
   if (err instanceof ZodError) {
