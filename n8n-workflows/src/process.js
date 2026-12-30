@@ -1,5 +1,5 @@
 // Onboarding process — POST /webhook/onboarding-process  { trigger, locationId }
-// trigger: calendario | verificar_calendario | verificar_redes
+// trigger: calendario | verificar_calendario | verificar_redes | solicitar_activacion
 // Los datos se leen de los valores personalizados de GHL (fuente única), no del cuerpo.
 const b = $('Webhook').first().json.body || {};
 const loc = limpiarLoc(b.locationId);
@@ -146,8 +146,52 @@ async function verificarRedes(token, by) {
   };
 }
 
+// "Activar mi cuenta": la subcuenta aún no tiene el snapshot y el cliente avisa a la agencia.
+// Cargar un snapshot en una subcuenta existente no está en la API de GHL: lo hace la agencia a mano.
+const ESPERA_AVISO_MS = 2 * 3600e3; // un aviso por subcuenta cada 2 h (evita correos repetidos)
+async function solicitarActivacion(token) {
+  // Solo en la copia de prueba: permite simular una subcuenta sin snapshot sobre DIMETRICS.
+  const simular = b.simular_sin_snapshot === true && String($workflow.name || '').includes('(v2 prueba)');
+  try {
+    if (simular) throw new Fallo('snapshot_pendiente', 'simulado');
+    await asegurarSnapshot(token, loc);
+    return { respuesta: { ok: true, status: 'ok', listo: true } };
+  } catch (e) {
+    if (e.estado !== 'snapshot_pendiente') throw e;
+  }
+  // Historial en la Data Table "Marcelo CRM - Activaciones" (el nodo siguiente registra la nueva).
+  const ahora = Date.now();
+  const previo = Math.max(0, ...$('Activaciones').all().filter((i) => i.json.loc === loc).map((i) => Number(i.json.solicitado) || 0));
+  if (ahora - previo < ESPERA_AVISO_MS) {
+    return { respuesta: { ok: true, status: 'ok', enviado: false, yaSolicitado: true, desde: new Date(previo).toISOString() } };
+  }
+  let info = {};
+  try { info = (await ghl('GET', `/locations/${loc}`, { token })).location || {}; } catch (_) { /* el aviso sale igual */ }
+  const esc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  return {
+    respuesta: { ok: true, status: 'ok', enviado: true, desde: new Date(ahora).toISOString() },
+    aviso: {
+      loc, solicitado: ahora,
+      asunto: `Activar cuenta: ${info.name || loc} (falta el snapshot)`,
+      html: `<p>Un cliente pidió activar su cuenta desde el portal de onboarding. Su subcuenta <b>no tiene el snapshot de Marcelo CRM</b>.</p>
+<table cellpadding="4" style="border-collapse:collapse">
+<tr><td><b>Cuenta</b></td><td>${esc(info.name || '—')}</td></tr>
+<tr><td><b>Correo</b></td><td>${esc(info.email || '—')}</td></tr>
+<tr><td><b>Teléfono</b></td><td>${esc(info.phone || '—')}</td></tr>
+<tr><td><b>ID</b></td><td><code>${esc(loc)}</code></td></tr>
+</table>
+<p><b>Cómo activarla</b> (vista de agencia):<br>
+Subcuentas → <i>${esc(info.name || loc)}</i> → menú ⋯ → <b>Cargar snapshot</b><br>
+o Configuración → Snapshots → snapshot de Marcelo CRM → <b>Enviar actualización</b> → elegir esta subcuenta.</p>
+<p>Abrir la subcuenta: <a href="https://app.marcelocrm.com/v2/location/${esc(loc)}/dashboard">app.marcelocrm.com/v2/location/${esc(loc)}</a></p>
+<p>Cuando el snapshot quede cargado, el portal del cliente se desbloquea solo (lo vuelve a comprobar cada minuto).</p>`,
+    },
+  };
+}
+
 try {
   const token = await tokenSubcuenta(loc);
+  if (trigger === 'solicitar_activacion') return [{ json: await solicitarActivacion(token) }];
   const { by } = await asegurarSnapshot(token, loc);
   const g = (n) => valor(by, n);
   if (trigger === 'calendario') return [{ json: { respuesta: await asegurarCalendario(token, by) } }];

@@ -13,3 +13,6 @@ coverage/
 .DS_Store
 *.tsbuildinfo
 ghl-authorize-url.txt
+
+# flujos generados por n8n-workflows/src/build.py (incluyen datos del .env)
+n8n-workflows/build/

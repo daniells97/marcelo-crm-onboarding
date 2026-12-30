@@ -7,7 +7,7 @@
 Escribe ../build/<clave>.json con {name, nodes, connections, settings} listo para
 PUT /api/v1/workflows/<id> (producción) o POST /api/v1/workflows (prueba).
 """
-import json, sys, uuid
+import json, os, sys, uuid
 from pathlib import Path
 
 SRC = Path(__file__).parent
@@ -17,7 +17,16 @@ SUF = "-v2" if PRUEBA else ""
 N8N = "https://n8n.dimetrics.com.co/webhook"
 
 ACCESOS_TABLE = "EixKJS9juzT56Xx5"
+ACTIVACIONES_TABLE = "IpxP5kymQsEjeRNE"  # "Marcelo CRM - Activaciones": loc + solicitado (ms)
 ERROR_WF = "202aefc9-d3cd-4069-9535-b6b098090b8c"  # "Error Handler - Aviso de fallos" (correo)
+OUTLOOK_CRED = {"microsoftOutlookOAuth2Api": {"id": "XOIFXL6wwf38DcrJ", "name": "Daniel - Microsoft Outlook API"}}
+# Destinatario de "Activar mi cuenta": se lee del .env para no dejar el correo en el repositorio.
+def _env(k):
+    for l in (SRC.parent.parent / ".env").read_text().splitlines():
+        if l.startswith(k + "="): return l.split("=", 1)[1].strip().strip('"')
+    return os.environ.get(k, "")
+AVISO_EMAIL = _env("AVISO_ACTIVACION_EMAIL")
+if not AVISO_EMAIL: sys.exit("Falta AVISO_ACTIVACION_EMAIL en ../../.env")
 OPENAI_CRED = {"openAiApi": {"id": "a2BzKWrXNvk44kAu", "name": "Alexiah - Open AI"}}
 PDFSHIFT_CRED = {"httpBasicAuth": {"id": "YBwa0PgBEj1QMPdg", "name": "PDF shift API"}}
 # webhookId de producción: se conservan para no cambiar las URLs registradas.
@@ -47,6 +56,28 @@ def accesos(x):
         "operation": "get",
         "dataTableId": {"__rl": True, "value": ACCESOS_TABLE, "mode": "id"},
     }, x, version=1.1)
+
+
+def activaciones_get(x):
+    # alwaysOutputData: con la tabla vacía el flujo sigue igual.
+    return node("Activaciones", "n8n-nodes-base.dataTable", {
+        "operation": "get", "returnAll": True,
+        "dataTableId": {"__rl": True, "value": ACTIVACIONES_TABLE, "mode": "id"},
+    }, x, version=1.1, alwaysOutputData=True)
+
+
+def activaciones_insert(x, y):
+    col = lambda n, t: {"id": n, "displayName": n, "required": False, "defaultMatch": False, "display": True,
+                        "type": t, "readOnly": False, "removed": False}
+    return node("Registrar activación", "n8n-nodes-base.dataTable", {
+        "operation": "insert",
+        "dataTableId": {"__rl": True, "value": ACTIVACIONES_TABLE, "mode": "id"},
+        "columns": {"mappingMode": "defineBelow", "matchingColumns": [],
+                    "value": {"loc": "={{ $('Procesar').first().json.aviso.loc }}",
+                              "solicitado": "={{ $('Procesar').first().json.aviso.solicitado }}"},
+                    "schema": [col("loc", "string"), col("solicitado", "number")],
+                    "attemptToConvertTypes": False, "convertFieldsToString": False},
+        "options": {}}, x, y, version=1.1)
 
 
 def code_node(name, js, x, y=0):
@@ -129,7 +160,7 @@ save = {
 process = {
     "name": nombre("Marcelo CRM - Onboarding Process"),
     "nodes": [
-        webhook("onboarding-process", "POST", 0, "process"), accesos(220),
+        webhook("onboarding-process", "POST", 0, "process"), accesos(220), activaciones_get(330),
         code_node("Procesar", code("common.js", "process.js"), 440),
         respond(660, "={{ JSON.stringify($json.respuesta) }}"),
         if_true("¿Generar regalo?", "={{ $('Procesar').first().json.generarRegalo === true }}", 880),
@@ -149,9 +180,18 @@ process = {
             1760, version=4.2, credentials=PDFSHIFT_CRED, retryOnFail=True, maxTries=2),
         upload_media("Subir PDF", "{{ $('Procesar').first().json.token }}", "data", 1980),
         code_node("Guardar regalo", code("common.js", "gift-save.js"), 2200),
+        if_true("¿Avisar activación?", "={{ !!$('Procesar').first().json.aviso }}", 880, 220),
+        node("Avisar a la agencia", "n8n-nodes-base.microsoftOutlook", {
+            "resource": "message", "operation": "send", "toRecipients": AVISO_EMAIL,
+            "subject": "={{ $('Procesar').first().json.aviso.asunto }}",
+            "bodyContent": "={{ $('Procesar').first().json.aviso.html }}",
+            "additionalFields": {"bodyContentType": "html"}},
+            1320, 220, version=2, credentials=OUTLOOK_CRED, retryOnFail=True, maxTries=3),
+        activaciones_insert(1100, 220),
     ],
-    "connections": link(("Webhook", "Accesos"), ("Accesos", "Procesar"), ("Procesar", "Responder"),
+    "connections": link(("Webhook", "Accesos"), ("Accesos", "Activaciones"), ("Activaciones", "Procesar"), ("Procesar", "Responder"),
                         ("Responder", "¿Generar regalo?"), ("¿Generar regalo?", "Preparar IA", 0),
+                        ("Responder", "¿Avisar activación?"), ("¿Avisar activación?", "Registrar activación", 0), ("Registrar activación", "Avisar a la agencia"),
                         ("Preparar IA", "IA: contenido del regalo"), ("IA: contenido del regalo", "Armar guía"),
                         ("Armar guía", "PDFShift"), ("PDFShift", "Subir PDF"), ("Subir PDF", "Guardar regalo")),
 }
