@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Genera los 3 flujos del onboarding de producción (Marcelo CRM) desde src/*.js.
+"""Genera los 4 flujos del onboarding de producción (Marcelo CRM) desde src/*.js.
 
     python3 build.py --prueba   → copias de prueba con webhooks *-v2
     python3 build.py            → flujos de producción (mismos webhooks de siempre)
@@ -30,7 +30,10 @@ if not AVISO_EMAIL: sys.exit("Falta AVISO_ACTIVACION_EMAIL en ../../.env")
 OPENAI_CRED = {"openAiApi": {"id": "a2BzKWrXNvk44kAu", "name": "Alexiah - Open AI"}}
 PDFSHIFT_CRED = {"httpBasicAuth": {"id": "YBwa0PgBEj1QMPdg", "name": "PDF shift API"}}
 # webhookId de producción: se conservan para no cambiar las URLs registradas.
-WEBHOOK_IDS = {"load": "15b96f76-7238-48f7-9750-650e9a4b3cf8", "save": "9851b9e5-0de2-426c-9acd-bfb1f032d36b", "process": "marcelo-onboarding"}
+WEBHOOK_IDS = {"load": "15b96f76-7238-48f7-9750-650e9a4b3cf8", "save": "9851b9e5-0de2-426c-9acd-bfb1f032d36b", "process": "marcelo-onboarding",
+               "welcome": "onboarding-welcome"}
+# Token de integración privada de la agencia (planes y subcuentas SaaS, estado de snapshots).
+SAAS_CRED = {"httpHeaderAuth": {"id": "dEryNMniLBEQmfR0", "name": "Marcelo CRM - GHL SaaS (PIT agencia)"}}
 
 COMMON = (SRC / "common.js").read_text()
 code = lambda *files: "\n".join((SRC / f).read_text() for f in files)
@@ -196,8 +199,49 @@ process = {
                         ("Armar guía", "PDFShift"), ("PDFShift", "Subir PDF"), ("Subir PDF", "Guardar regalo")),
 }
 
+
+def saas_get(name, url, version, x, y=0, **extra):
+    return node(name, "n8n-nodes-base.httpRequest", {
+        "url": url, "authentication": "genericCredentialType", "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": True, "headerParameters": {"parameters": [{"name": "Version", "value": version}, {"name": "Accept", "value": "application/json"}]},
+        "options": {"timeout": 30000}}, x, y, version=4.2, credentials=SAAS_CRED, **extra)
+
+
+C = "5OQpt7Ptle5fupDC3pRY"
+welcome_hook = node("Webhook", "n8n-nodes-base.webhook", {"httpMethod": "POST", "path": "onboarding-welcome" + SUF, "options": {}}, 0, version=2,
+                    webhookId=WEBHOOK_IDS["welcome"] if not PRUEBA else str(uuid.uuid5(uuid.NAMESPACE_URL, "wh/onboarding-welcome" + SUF)))
+welcome = {
+    "name": nombre("Marcelo CRM - Bienvenida SaaS (enlace de onboarding)"),
+    "nodes": [
+        welcome_hook,
+        code_node("Leer evento", code("welcome-event.js"), 220),
+        if_true("¿Suscripción nueva?", "={{ $json.seguir }}", 440),
+        saas_get("Planes SaaS", f"https://services.leadconnectorhq.com/saas/agency-plans/{C}", "2021-04-15", 660, retryOnFail=True, maxTries=3),
+        code_node("Validar plan", code("welcome-plan.js"), 880),
+        if_true("¿Plan de Marcelo CRM?", "={{ $json.seguir }}", 1100),
+        node("Esperar a HighLevel", "n8n-nodes-base.wait", {"amount": 20}, 1320, version=1.1, webhookId=str(uuid.uuid5(uuid.NAMESPACE_URL, "wait/welcome" + SUF))),
+        # HighLevel tarda en crear la subcuenta: hasta 5 intentos (≈ 20 s + 4×5 s).
+        saas_get("Buscar subcuenta", "=https://services.leadconnectorhq.com/saas/locations?customerId={{ $('Validar plan').first().json.customerId }}"
+                 f"&subscriptionId={{{{ $('Validar plan').first().json.subscriptionId }}}}&companyId={C}", "2023-02-21", 1540,
+                 retryOnFail=True, maxTries=5, waitBetweenTries=5000, onError="continueRegularOutput"),
+        saas_get("Estado snapshot", "=https://services.leadconnectorhq.com/snapshots/snapshot-status/{{ $('Validar plan').first().json.plan.snapshotId || 'ninguno' }}"
+                 f"/location/{{{{ ($json.data || [])[0] || ($('Validar plan').first().json.prueba ? $('Validar plan').first().json.altId : 'ninguna') }}}}?companyId={C}", "2021-07-28", 1760, onError="continueRegularOutput"),
+        accesos(1980),
+        code_node("Enviar enlace", code("common.js", "welcome-send.js"), 2200),
+        if_true("¿Falta snapshot?", "={{ !!$json.aviso }}", 2420),
+        node("Avisar a la agencia", "n8n-nodes-base.microsoftOutlook", {
+            "resource": "message", "operation": "send", "toRecipients": AVISO_EMAIL,
+            "subject": "={{ $json.aviso.asunto }}", "bodyContent": "={{ $json.aviso.html }}",
+            "additionalFields": {"bodyContentType": "html"}}, 2640, version=2, credentials=OUTLOOK_CRED, retryOnFail=True, maxTries=3),
+    ],
+    "connections": link(("Webhook", "Leer evento"), ("Leer evento", "¿Suscripción nueva?"), ("¿Suscripción nueva?", "Planes SaaS", 0),
+                        ("Planes SaaS", "Validar plan"), ("Validar plan", "¿Plan de Marcelo CRM?"), ("¿Plan de Marcelo CRM?", "Esperar a HighLevel", 0),
+                        ("Esperar a HighLevel", "Buscar subcuenta"), ("Buscar subcuenta", "Estado snapshot"), ("Estado snapshot", "Accesos"),
+                        ("Accesos", "Enviar enlace"), ("Enviar enlace", "¿Falta snapshot?"), ("¿Falta snapshot?", "Avisar a la agencia", 0)),
+}
+
 OUT.mkdir(exist_ok=True)
-for key, wf in {"load": load, "save": save, "process": process}.items():
+for key, wf in {"load": load, "save": save, "process": process, "welcome": welcome}.items():
     wf["settings"] = SETTINGS
     (OUT / f"{key}{SUF}.json").write_text(json.dumps(wf, ensure_ascii=False, indent=1))
     print(OUT / f"{key}{SUF}.json", len(wf["nodes"]), "nodos")

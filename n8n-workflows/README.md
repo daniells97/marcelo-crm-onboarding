@@ -38,3 +38,17 @@ una cuenta sin snapshot con `"simular_sin_snapshot": true` (se ignora en producc
 - PDFShift: "PDF shift API".
 - Errores: workflow "Error Handler - Aviso de fallos" (correo).
 - Avisos de activación: Outlook "Daniel - Microsoft Outlook API".
+
+## Bienvenida SaaS (`welcome`, flujo `Jko9wwk6VK5866F1`, webhook `onboarding-welcome`)
+
+Stripe → `customer.subscription.created` → n8n:
+
+1. **Leer evento**: ignora otros eventos, suscripciones sin `contactId` (no vienen del checkout de HighLevel) o sin precios.
+2. **Validar plan**: el precio debe pertenecer a un plan SaaS vivo de la agencia (`/saas/agency-plans`), no a un precio fijo.
+3. **Buscar subcuenta**: `/saas/locations` con hasta 5 intentos (HighLevel tarda en crearla). Si no aparece, falla y el manejador de errores avisa por correo.
+4. **Estado snapshot**: consulta si el snapshot del plan quedó cargado en la subcuenta nueva.
+5. **Enviar enlace**: guarda `https://onboarding.marcelocrm.com/?loc=<subcuenta>` en `contact.onboardinglink` del contacto en Rock & Growth y llama una sola vez al webhook entrante de Rock & Growth. Si Stripe reenvía el evento, no repite nada.
+6. Si el plan no trae snapshot o no quedó cargado, avisa por correo a la agencia.
+
+Las llamadas SaaS usan la credencial `Marcelo CRM - GHL SaaS (PIT agencia)` (token en `.env` como `GHL_SAAS_PIT`, nunca en el flujo).
+Modo prueba (solo en copias "(v2 prueba)"): `"prueba": true` escribe en DIMETRICS en vez de Rock & Growth y no llama al webhook entrante.
