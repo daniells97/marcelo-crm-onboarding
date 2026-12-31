@@ -51,4 +51,4 @@ No depende de Stripe: n8n revisa cada 2 minutos la lista completa de subcuentas 
 - Máximo 10 cuentas nuevas por ronda; si la lista de subcuentas viene incompleta (< 50), no se compara.
 
 Estados registrados: `existente`, `omitido_modo_prueba`, `enviado`, `enviado_sin_snapshot`, `sin_contacto`, `plan_no_habilitado`, `sin_plan_saas`, `suscripcion_<estado>`, `error`.
-Copia de prueba ("(v2 prueba)"): se dispara por webhook `onboarding-welcome-v2` con `{forzar:[loc], emailPrueba, todosLosPlanes}` y escribe en DIMETRICS, sin llamar a Rock & Growth.
+Copia de prueba ("(v2 prueba)"): se dispara por webhook `onboarding-welcome-v2` con `{forzar:[loc], emailPrueba, todosLosPlanes, simular:{planId, estado}}` (simula la compra sin pagar) y escribe en DIMETRICS, sin llamar a Rock & Growth.

@@ -23,7 +23,9 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 let tokenDestino = null;
 const salida = [];
 for (let i = 0; i < nuevas.length; i++) {
-  const n = nuevas[i], s = subs[i] || {};
+  const n = nuevas[i];
+  // Solo en la copia de prueba: simular el plan y el estado de la suscripción (sin comprar).
+  const s = n.prueba && n.simular ? { ...(subs[i] || {}), saasPlanId: n.simular.planId, subscriptionStatus: n.simular.estado } : (subs[i] || {});
   const reg = (estado, plan, aviso) => salida.push({ json: { registrar: true, loc: n.loc, estado, plan: plan || '', procesado: Date.now(), aviso: aviso || null, prueba: n.prueba } });
   const reintentar = (motivo) => n.edadMin < ESPERA_MIN && !n.prueba ? salida.push({ json: { registrar: false, loc: n.loc, estado: 'reintentar: ' + motivo } }) : null;
   try {
