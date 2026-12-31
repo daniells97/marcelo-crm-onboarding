@@ -207,8 +207,11 @@ def saas_get(name, url, version, x, y=0, **extra):
         "options": {"timeout": 30000}}, x, y, version=4.2, credentials=SAAS_CRED, **extra)
 
 
+# Correos de prueba de la bienvenida (modo prueba): .env BIENVENIDA_CORREOS_PRUEBA="a@x.com,b@y.com"; por defecto el aviso.
+CORREOS_PRUEBA = ["prueba.bienvenida.saas@example.com"] if PRUEBA else \
+    [c.strip().lower() for c in (_env("BIENVENIDA_CORREOS_PRUEBA") or AVISO_EMAIL).split(",") if c.strip()]
 C = "5OQpt7Ptle5fupDC3pRY"
-BIENVENIDAS_TABLE = "u31Klshbx8mrZF3r" if PRUEBA else "jEJ7kFCgow5aMmJb"   # loc, estado, plan, procesado (ms)
+BIENVENIDAS_TABLE = "ysfBW7bEoPAdXIl7" if PRUEBA else "jEJ7kFCgow5aMmJb"   # loc, estado, plan, procesado (ms)
 if PRUEBA:   # la copia de prueba se dispara a mano por webhook ({forzar:[loc], emailPrueba})
     disparador = node("Disparador", "n8n-nodes-base.webhook", {"httpMethod": "POST", "path": "onboarding-welcome-v2", "options": {}}, 0, version=2,
                       webhookId=str(uuid.uuid5(uuid.NAMESPACE_URL, "wh/onboarding-welcome-v2")))
@@ -237,7 +240,7 @@ welcome = {
                  onError="continueRegularOutput", retryOnFail=True, maxTries=2),
         saas_get("Planes SaaS", f"https://services.leadconnectorhq.com/saas/agency-plans/{C}", "2021-04-15", 1320, -100, executeOnce=True, retryOnFail=True, maxTries=3),
         node("Accesos", "n8n-nodes-base.dataTable", {"operation": "get", "dataTableId": {"__rl": True, "value": ACCESOS_TABLE, "mode": "id"}}, 1540, version=1.1, executeOnce=True),
-        code_node("Procesar", code("common.js", "welcome-process.js"), 1760),
+        code_node("Procesar", code("common.js", "welcome-process.js").replace("__CORREOS_PRUEBA__", json.dumps(CORREOS_PRUEBA)), 1760),
         node("¿Registrar?", "n8n-nodes-base.if", {"conditions": {"options": {"caseSensitive": True, "leftValue": "", "typeValidation": "loose", "version": 2},
              "conditions": [{"id": "registrar", "leftValue": "={{ $json.registrar === true || $json.accion === 'registrar' }}", "rightValue": "",
                              "operator": {"type": "boolean", "operation": "true", "singleValue": True}}], "combinator": "and"}, "options": {}}, 1980, version=2.2),

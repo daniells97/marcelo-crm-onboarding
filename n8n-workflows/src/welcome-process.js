@@ -8,6 +8,10 @@ const PORTAL = 'https://onboarding.marcelocrm.com/?loc=';
 const LOAD = 'https://n8n.dimetrics.com.co/webhook/onboarding-load?loc=';
 // Fase de prueba: solo el plan "Marcelo CRM 2026". Vaciar la lista para aceptar todos los planes SaaS.
 const SOLO_PLANES = ['69f638ff3edd7cd94e1ed905'];
+// MODO PRUEBA: no se llama a Rock & Growth y solo se escribe en contactos de los correos de prueba
+// (se inyectan desde .env al generar el flujo). Cualquier otra cuenta se registra sin tocar nada.
+const MODO_PRUEBA = true;
+const CORREOS_PRUEBA = __CORREOS_PRUEBA__;
 const ESPERA_MIN = 15;   // HighLevel puede tardar en asignar el plan y cargar el snapshot: se reintenta
 
 const nuevas = $('Detectar nuevas').all().map((i) => i.json).filter((j) => j.accion === 'revisar');
@@ -35,13 +39,21 @@ for (let i = 0; i < nuevas.length; i++) {
     const estadoPortal = load && load.ok ? 'listo' : (load && load.estado) || 'desconocido';
     if (estadoPortal === 'snapshot_pendiente' && reintentar('snapshot cargándose') !== null) continue;
 
+    const correoComprador = String(n.prueba ? n.emailPrueba : n.email).trim().toLowerCase();
+    if (MODO_PRUEBA && !CORREOS_PRUEBA.includes(correoComprador)) {
+      reg('omitido_modo_prueba', plan.title, { asunto: `[MODO PRUEBA] Cuenta nueva sin enviar: ${n.nombre || n.loc}`,
+        html: `<p>Se creó una subcuenta del plan <b>${esc(plan.title)}</b> con un correo que no es de prueba. <b>No se le envió ni escribió nada</b> porque la bienvenida está en modo prueba.</p>
+<p>Correo: ${esc(n.email)} · Subcuenta: <code>${esc(n.loc)}</code> · Portal: <code>${esc(estadoPortal)}</code></p>` });
+      continue;
+    }
+
     // Comprador en Rock & Growth (por correo; si no, por teléfono).
     const destino = n.prueba ? DIMETRICS : ROCK;
     tokenDestino = tokenDestino || await tokenSubcuenta(destino);
     const buscar = async (q) => ((await ghl('GET', '/contacts/search/duplicate', { token: tokenDestino, query: { locationId: destino, ...q } })) || {}).contact;
     const email = n.prueba ? n.emailPrueba : n.email;
     let contacto = email ? await buscar({ email }) : null;
-    if (!contacto && n.telefono && !n.prueba) contacto = await buscar({ number: n.telefono });
+    if (!contacto && n.telefono && !n.prueba && !MODO_PRUEBA) contacto = await buscar({ number: n.telefono });
     const datos = `<table cellpadding="6" style="border-collapse:collapse"><tr><td><b>Cuenta</b></td><td>${esc(n.nombre)}</td></tr>
 <tr><td><b>Correo</b></td><td>${esc(n.email)}</td></tr><tr><td><b>Teléfono</b></td><td>${esc(n.telefono)}</td></tr>
 <tr><td><b>Plan</b></td><td>${esc(plan.title)}</td></tr><tr><td><b>Subcuenta</b></td><td><code>${esc(n.loc)}</code></td></tr></table>
@@ -59,7 +71,7 @@ for (let i = 0; i < nuevas.length; i++) {
     if (!campo) throw new Error(`Falta el campo ${CAMPO} en ${n.prueba ? 'DIMETRICS' : 'Rock & Growth'}`);
     const enlace = PORTAL + n.loc;
     await ghl('PUT', `/contacts/${contacto.id}`, { token: tokenDestino, body: { customFields: [{ id: campo.id, field_value: enlace }] } });
-    if (!n.prueba) await helpers.httpRequest({ method: 'POST', url: AVISO_GHL, json: true, body: {
+    if (!n.prueba && !MODO_PRUEBA) await helpers.httpRequest({ method: 'POST', url: AVISO_GHL, json: true, body: {
       contact_id: contacto.id, email: contacto.email || n.email, onboarding_link: enlace, location_id: n.loc,
       plan: plan.title, empresa: n.nombre, snapshot: estadoPortal } });
 
