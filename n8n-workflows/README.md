@@ -39,16 +39,16 @@ una cuenta sin snapshot con `"simular_sin_snapshot": true` (se ignora en producc
 - Errores: workflow "Error Handler - Aviso de fallos" (correo).
 - Avisos de activación: Outlook "Daniel - Microsoft Outlook API".
 
-## Bienvenida SaaS (`welcome`, flujo `Jko9wwk6VK5866F1`, webhook `onboarding-welcome`)
+## Bienvenida SaaS (`welcome`, flujo `Jko9wwk6VK5866F1`, cada 2 minutos)
 
-Stripe → `customer.subscription.created` → n8n:
+No depende de Stripe: n8n revisa cada 2 minutos la lista completa de subcuentas de la agencia (HighLevel no la ordena por fecha) y la compara con la Data Table **"Marcelo CRM - Bienvenidas"** (`jEJ7kFCgow5aMmJb`: loc, estado, plan, procesado).
 
-1. **Leer evento**: ignora otros eventos, suscripciones sin `contactId` (no vienen del checkout de HighLevel) o sin precios.
-2. **Validar plan**: el precio debe pertenecer a un plan SaaS vivo de la agencia (`/saas/agency-plans`), no a un precio fijo.
-3. **Buscar subcuenta**: `/saas/locations` con hasta 5 intentos (HighLevel tarda en crearla). Si no aparece, falla y el manejador de errores avisa por correo.
-4. **Estado snapshot**: consulta si el snapshot del plan quedó cargado en la subcuenta nueva.
-5. **Enviar enlace**: guarda `https://onboarding.marcelocrm.com/?loc=<subcuenta>` en `contact.onboardinglink` del contacto en Rock & Growth y llama una sola vez al webhook entrante de Rock & Growth. Si Stripe reenvía el evento, no repite nada.
-6. Si el plan no trae snapshot o no quedó cargado, avisa por correo a la agencia.
+- **Primera ronda** con la tabla vacía: registra todas como `existente` sin enviar nada. Cuentas de más de 3 días que aparezcan después también se registran como `existente`.
+- **Cuenta nueva**: plan SaaS → suscripción `active`/`trialing` → portal listo (`onboarding-load`) → comprador en Rock & Growth (por correo; si no, teléfono) → escribe `contact.onboardinglink` y llama una vez al webhook entrante de Rock & Growth.
+- **Reintentos**: si el plan, la suscripción o el snapshot aún no están listos, se reintenta en cada ronda hasta 15 min; los errores, hasta 30 min, y luego se avisa por correo.
+- **Avisos a la agencia** (Outlook): comprador no encontrado (con el enlace para enviarlo a mano), cuenta sin snapshot, error persistente.
+- **Fase de prueba**: `SOLO_PLANES` en `welcome-process.js` limita a "Marcelo CRM 2026". Vaciar la lista para abrirlo a todos los planes.
+- Máximo 10 cuentas nuevas por ronda; si la lista de subcuentas viene incompleta (< 50), no se compara.
 
-Las llamadas SaaS usan la credencial `Marcelo CRM - GHL SaaS (PIT agencia)` (token en `.env` como `GHL_SAAS_PIT`, nunca en el flujo).
-Modo prueba (solo en copias "(v2 prueba)"): `"prueba": true` escribe en DIMETRICS en vez de Rock & Growth y no llama al webhook entrante.
+Estados registrados: `existente`, `enviado`, `enviado_sin_snapshot`, `sin_contacto`, `plan_no_habilitado`, `sin_plan_saas`, `suscripcion_<estado>`, `error`.
+Copia de prueba ("(v2 prueba)"): se dispara por webhook `onboarding-welcome-v2` con `{forzar:[loc], emailPrueba, todosLosPlanes}` y escribe en DIMETRICS, sin llamar a Rock & Growth.

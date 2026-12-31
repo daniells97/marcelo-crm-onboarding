@@ -1,0 +1,81 @@
+// ─── Bienvenida SaaS · 2. Procesar cada subcuenta nueva ───
+// Plan SaaS → snapshot listo → comprador en Rock & Growth → enlace del onboarding (una sola vez).
+const ROCK = 'mk1aElXERATdubi5dGdT';
+const DIMETRICS = 'KkvsKZH4ScjWxatKPo8Y';
+const AVISO_GHL = 'https://services.leadconnectorhq.com/hooks/mk1aElXERATdubi5dGdT/webhook-trigger/35f45f9d-da36-4ff9-8e85-12f9ef25c2cc';
+const CAMPO = 'contact.onboardinglink';
+const PORTAL = 'https://onboarding.marcelocrm.com/?loc=';
+const LOAD = 'https://n8n.dimetrics.com.co/webhook/onboarding-load?loc=';
+// Fase de prueba: solo el plan "Marcelo CRM 2026". Vaciar la lista para aceptar todos los planes SaaS.
+const SOLO_PLANES = ['69f638ff3edd7cd94e1ed905'];
+const ESPERA_MIN = 15;   // HighLevel puede tardar en asignar el plan y cargar el snapshot: se reintenta
+
+const nuevas = $('Detectar nuevas').all().map((i) => i.json).filter((j) => j.accion === 'revisar');
+const subs = $('Suscripción SaaS').all().map((i) => (i.json && i.json.data) || {});
+const planes = ($('Planes SaaS').first().json.data || []);
+if (!planes.length) throw new Error('No se pudieron leer los planes SaaS (¿token SaaS vencido?)');
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+let tokenDestino = null;
+const salida = [];
+for (let i = 0; i < nuevas.length; i++) {
+  const n = nuevas[i], s = subs[i] || {};
+  const reg = (estado, plan, aviso) => salida.push({ json: { registrar: true, loc: n.loc, estado, plan: plan || '', procesado: Date.now(), aviso: aviso || null, prueba: n.prueba } });
+  const reintentar = (motivo) => n.edadMin < ESPERA_MIN && !n.prueba ? salida.push({ json: { registrar: false, loc: n.loc, estado: 'reintentar: ' + motivo } }) : null;
+  try {
+    const plan = planes.find((p) => p.planId === s.saasPlanId);
+    if (!plan) { if (reintentar('sin plan SaaS todavía') === null) reg('sin_plan_saas'); continue; }
+    if (SOLO_PLANES.length && !SOLO_PLANES.includes(plan.planId) && !n.todosLosPlanes) { reg('plan_no_habilitado', plan.title); continue; }
+    if (!['active', 'trialing'].includes(String(s.subscriptionStatus))) {
+      if (reintentar('suscripción ' + s.subscriptionStatus) === null) reg('suscripcion_' + (s.subscriptionStatus || 'desconocida'), plan.title); continue;
+    }
+
+    // ¿El portal ya puede abrir la cuenta? (misma validación que usa el portal: valores del snapshot)
+    const load = await helpers.httpRequest({ method: 'GET', url: LOAD + n.loc, json: true });
+    const estadoPortal = load && load.ok ? 'listo' : (load && load.estado) || 'desconocido';
+    if (estadoPortal === 'snapshot_pendiente' && reintentar('snapshot cargándose') !== null) continue;
+
+    // Comprador en Rock & Growth (por correo; si no, por teléfono).
+    const destino = n.prueba ? DIMETRICS : ROCK;
+    tokenDestino = tokenDestino || await tokenSubcuenta(destino);
+    const buscar = async (q) => ((await ghl('GET', '/contacts/search/duplicate', { token: tokenDestino, query: { locationId: destino, ...q } })) || {}).contact;
+    const email = n.prueba ? n.emailPrueba : n.email;
+    let contacto = email ? await buscar({ email }) : null;
+    if (!contacto && n.telefono && !n.prueba) contacto = await buscar({ number: n.telefono });
+    const datos = `<table cellpadding="6" style="border-collapse:collapse"><tr><td><b>Cuenta</b></td><td>${esc(n.nombre)}</td></tr>
+<tr><td><b>Correo</b></td><td>${esc(n.email)}</td></tr><tr><td><b>Teléfono</b></td><td>${esc(n.telefono)}</td></tr>
+<tr><td><b>Plan</b></td><td>${esc(plan.title)}</td></tr><tr><td><b>Subcuenta</b></td><td><code>${esc(n.loc)}</code></td></tr></table>
+<p><a href="https://app.marcelocrm.com/v2/location/${esc(n.loc)}/dashboard">Abrir la subcuenta</a></p>`;
+    const pre = n.prueba ? '[PRUEBA] ' : '';
+    if (!contacto) {
+      reg('sin_contacto', plan.title, { asunto: `${pre}Cuenta nueva: no encontré al comprador en Rock & Growth (${n.nombre || n.loc})`,
+        html: `<p>Se creó una subcuenta del plan <b>${esc(plan.title)}</b>, pero no hay un contacto en Rock & Growth con ese correo ni teléfono, así que no se le envió el enlace del onboarding.</p>${datos}
+<p>Enlace para enviarle a mano: <a href="${PORTAL}${esc(n.loc)}">${PORTAL}${esc(n.loc)}</a></p>` });
+      continue;
+    }
+
+    const campos = (await ghl('GET', `/locations/${destino}/customFields`, { token: tokenDestino, query: { model: 'contact' } })).customFields || [];
+    const campo = campos.find((f) => f.fieldKey === CAMPO);
+    if (!campo) throw new Error(`Falta el campo ${CAMPO} en ${n.prueba ? 'DIMETRICS' : 'Rock & Growth'}`);
+    const enlace = PORTAL + n.loc;
+    await ghl('PUT', `/contacts/${contacto.id}`, { token: tokenDestino, body: { customFields: [{ id: campo.id, field_value: enlace }] } });
+    if (!n.prueba) await helpers.httpRequest({ method: 'POST', url: AVISO_GHL, json: true, body: {
+      contact_id: contacto.id, email: contacto.email || n.email, onboarding_link: enlace, location_id: n.loc,
+      plan: plan.title, empresa: n.nombre, snapshot: estadoPortal } });
+
+    reg(estadoPortal === 'listo' ? 'enviado' : 'enviado_sin_snapshot', plan.title, estadoPortal === 'listo' ? null : {
+      asunto: `${pre}Cuenta nueva sin snapshot: ${n.nombre || n.loc}`,
+      html: `<p>Ya le enviamos el enlace del onboarding, pero el portal todavía no puede abrir la cuenta (<code>${esc(estadoPortal)}</code>). El cliente verá “Activar mi cuenta” hasta que cargues el snapshot de Marcelo CRM.</p>${datos}
+<p>Agencia → Subcuentas → ⋮ → Manage Client → Actions → Load Snapshot. Para que no vuelva a pasar: SaaS Configurator → plan “${esc(plan.title)}” → Snapshot.</p>` });
+    salida[salida.length - 1].json.contactId = contacto.id;
+  } catch (e) {
+    // Un fallo con una cuenta no detiene las demás; se reintenta en la próxima ronda (sin registrar).
+    // Si sigue fallando después de 30 minutos, se registra y se avisa para no reintentar sin fin.
+    if (n.edadMin >= 30 && !n.prueba) reg('error', '', { asunto: `Cuenta nueva: no pude enviar el enlace del onboarding (${n.nombre || n.loc})`,
+      html: `<p>Error: <code>${esc(e.message || e)}</code></p><p>Subcuenta <code>${esc(n.loc)}</code>. Enlace para enviarle a mano: <a href="${PORTAL}${esc(n.loc)}">${PORTAL}${esc(n.loc)}</a></p>` });
+    else salida.push({ json: { registrar: false, loc: n.loc, estado: 'error: ' + (e.message || e), aviso: null } });
+  }
+}
+const errores = salida.filter((x) => String(x.json.estado).startsWith('error'));
+if (errores.length && errores.length === nuevas.length) throw new Error('Bienvenida SaaS: ' + errores.map((x) => x.json.loc + ' → ' + x.json.estado).join(' | '));
+return salida.length ? salida : [{ json: { registrar: false, estado: 'nada' } }];

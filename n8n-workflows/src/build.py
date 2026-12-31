@@ -31,7 +31,7 @@ OPENAI_CRED = {"openAiApi": {"id": "a2BzKWrXNvk44kAu", "name": "Alexiah - Open A
 PDFSHIFT_CRED = {"httpBasicAuth": {"id": "YBwa0PgBEj1QMPdg", "name": "PDF shift API"}}
 # webhookId de producción: se conservan para no cambiar las URLs registradas.
 WEBHOOK_IDS = {"load": "15b96f76-7238-48f7-9750-650e9a4b3cf8", "save": "9851b9e5-0de2-426c-9acd-bfb1f032d36b", "process": "marcelo-onboarding",
-               "welcome": "onboarding-welcome"}
+               "welcome": None}
 # Token de integración privada de la agencia (planes y subcuentas SaaS, estado de snapshots).
 SAAS_CRED = {"httpHeaderAuth": {"id": "dEryNMniLBEQmfR0", "name": "Marcelo CRM - GHL SaaS (PIT agencia)"}}
 
@@ -208,36 +208,54 @@ def saas_get(name, url, version, x, y=0, **extra):
 
 
 C = "5OQpt7Ptle5fupDC3pRY"
-welcome_hook = node("Webhook", "n8n-nodes-base.webhook", {"httpMethod": "POST", "path": "onboarding-welcome" + SUF, "options": {}}, 0, version=2,
-                    webhookId=WEBHOOK_IDS["welcome"] if not PRUEBA else str(uuid.uuid5(uuid.NAMESPACE_URL, "wh/onboarding-welcome" + SUF)))
+BIENVENIDAS_TABLE = "u31Klshbx8mrZF3r" if PRUEBA else "jEJ7kFCgow5aMmJb"   # loc, estado, plan, procesado (ms)
+if PRUEBA:   # la copia de prueba se dispara a mano por webhook ({forzar:[loc], emailPrueba})
+    disparador = node("Disparador", "n8n-nodes-base.webhook", {"httpMethod": "POST", "path": "onboarding-welcome-v2", "options": {}}, 0, version=2,
+                      webhookId=str(uuid.uuid5(uuid.NAMESPACE_URL, "wh/onboarding-welcome-v2")))
+else:
+    disparador = node("Disparador", "n8n-nodes-base.scheduleTrigger", {"rule": {"interval": [{"field": "minutes", "minutesInterval": 2}]}}, 0, version=1.2)
+bcol = lambda n, t: {"id": n, "displayName": n, "required": False, "defaultMatch": False, "display": True, "type": t, "readOnly": False, "removed": False}
 welcome = {
     "name": nombre("Marcelo CRM - Bienvenida SaaS (enlace de onboarding)"),
     "nodes": [
-        welcome_hook,
-        code_node("Leer evento", code("welcome-event.js"), 220),
-        if_true("¿Suscripción nueva?", "={{ $json.seguir }}", 440),
-        saas_get("Planes SaaS", f"https://services.leadconnectorhq.com/saas/agency-plans/{C}", "2021-04-15", 660, retryOnFail=True, maxTries=3),
-        code_node("Validar plan", code("welcome-plan.js"), 880),
-        if_true("¿Plan de Marcelo CRM?", "={{ $json.seguir }}", 1100),
-        node("Esperar a HighLevel", "n8n-nodes-base.wait", {"amount": 20}, 1320, version=1.1, webhookId=str(uuid.uuid5(uuid.NAMESPACE_URL, "wait/welcome" + SUF))),
-        # HighLevel tarda en crear la subcuenta: hasta 5 intentos (≈ 20 s + 4×5 s).
-        saas_get("Buscar subcuenta", "=https://services.leadconnectorhq.com/saas/locations?customerId={{ $('Validar plan').first().json.customerId }}"
-                 f"&subscriptionId={{{{ $('Validar plan').first().json.subscriptionId }}}}&companyId={C}", "2023-02-21", 1540,
-                 retryOnFail=True, maxTries=5, waitBetweenTries=5000, onError="continueRegularOutput"),
-        saas_get("Estado snapshot", "=https://services.leadconnectorhq.com/snapshots/snapshot-status/{{ $('Validar plan').first().json.plan.snapshotId || 'ninguno' }}"
-                 f"/location/{{{{ ($json.data || [])[0] || ($('Validar plan').first().json.prueba ? $('Validar plan').first().json.altId : 'ninguna') }}}}?companyId={C}", "2021-07-28", 1760, onError="continueRegularOutput"),
-        accesos(1980),
-        code_node("Enviar enlace", code("common.js", "welcome-send.js"), 2200),
-        if_true("¿Falta snapshot?", "={{ !!$json.aviso }}", 2420),
+        disparador,
+        node("Subcuentas", "n8n-nodes-base.httpRequest", {
+            "url": "https://services.leadconnectorhq.com/locations/search", "authentication": "genericCredentialType", "genericAuthType": "httpHeaderAuth",
+            "sendQuery": True, "queryParameters": {"parameters": [{"name": "companyId", "value": C}, {"name": "limit", "value": "100"}]},
+            "sendHeaders": True, "headerParameters": {"parameters": [{"name": "Version", "value": "2021-07-28"}]},
+            "options": {"timeout": 30000, "pagination": {"pagination": {
+                "parameters": {"parameters": [{"type": "qs", "name": "skip", "value": "={{ $pageCount * 100 }}"}]},
+                "paginationCompleteWhen": "other", "completeExpression": "={{ ($response.body.locations || []).length < 100 }}",
+                "limitPagesFetched": True, "maxRequests": 20}}}}, 220, version=4.2, credentials=SAAS_CRED, retryOnFail=True, maxTries=3),
+        node("Bienvenidas", "n8n-nodes-base.dataTable", {"operation": "get", "returnAll": True,
+             "dataTableId": {"__rl": True, "value": BIENVENIDAS_TABLE, "mode": "id"}}, 440, version=1.1, alwaysOutputData=True, executeOnce=True),
+        code_node("Detectar nuevas", code("welcome-detect.js"), 660),
+        node("¿Revisar?", "n8n-nodes-base.if", {"conditions": {"options": {"caseSensitive": True, "leftValue": "", "typeValidation": "loose", "version": 2},
+             "conditions": [{"id": "revisar", "leftValue": "={{ $json.accion }}", "rightValue": "revisar", "operator": {"type": "string", "operation": "equals"}}],
+             "combinator": "and"}, "options": {}}, 880, version=2.2),
+        saas_get("Suscripción SaaS", f"=https://services.leadconnectorhq.com/saas/get-saas-subscription/{{{{ $json.loc }}}}?companyId={C}", "2021-04-15", 1100,
+                 onError="continueRegularOutput", retryOnFail=True, maxTries=2),
+        saas_get("Planes SaaS", f"https://services.leadconnectorhq.com/saas/agency-plans/{C}", "2021-04-15", 1320, -100, executeOnce=True, retryOnFail=True, maxTries=3),
+        node("Accesos", "n8n-nodes-base.dataTable", {"operation": "get", "dataTableId": {"__rl": True, "value": ACCESOS_TABLE, "mode": "id"}}, 1540, version=1.1, executeOnce=True),
+        code_node("Procesar", code("common.js", "welcome-process.js"), 1760),
+        node("¿Registrar?", "n8n-nodes-base.if", {"conditions": {"options": {"caseSensitive": True, "leftValue": "", "typeValidation": "loose", "version": 2},
+             "conditions": [{"id": "registrar", "leftValue": "={{ $json.registrar === true || $json.accion === 'registrar' }}", "rightValue": "",
+                             "operator": {"type": "boolean", "operation": "true", "singleValue": True}}], "combinator": "and"}, "options": {}}, 1980, version=2.2),
+        node("Registrar", "n8n-nodes-base.dataTable", {"operation": "insert", "dataTableId": {"__rl": True, "value": BIENVENIDAS_TABLE, "mode": "id"},
+             "columns": {"mappingMode": "defineBelow", "matchingColumns": [],
+                         "value": {"loc": "={{ $json.loc }}", "estado": "={{ $json.estado }}", "plan": "={{ $json.plan }}", "procesado": "={{ $json.procesado }}"},
+                         "schema": [bcol("loc", "string"), bcol("estado", "string"), bcol("plan", "string"), bcol("procesado", "number")],
+                         "attemptToConvertTypes": False, "convertFieldsToString": False}, "options": {}}, 2200, version=1.1),
+        if_true("¿Avisar?", "={{ !!$json.aviso }}", 2200, 200),
         node("Avisar a la agencia", "n8n-nodes-base.microsoftOutlook", {
             "resource": "message", "operation": "send", "toRecipients": AVISO_EMAIL,
             "subject": "={{ $json.aviso.asunto }}", "bodyContent": "={{ $json.aviso.html }}",
-            "additionalFields": {"bodyContentType": "html"}}, 2640, version=2, credentials=OUTLOOK_CRED, retryOnFail=True, maxTries=3),
+            "additionalFields": {"bodyContentType": "html"}}, 2420, 200, version=2, credentials=OUTLOOK_CRED, retryOnFail=True, maxTries=3),
     ],
-    "connections": link(("Webhook", "Leer evento"), ("Leer evento", "¿Suscripción nueva?"), ("¿Suscripción nueva?", "Planes SaaS", 0),
-                        ("Planes SaaS", "Validar plan"), ("Validar plan", "¿Plan de Marcelo CRM?"), ("¿Plan de Marcelo CRM?", "Esperar a HighLevel", 0),
-                        ("Esperar a HighLevel", "Buscar subcuenta"), ("Buscar subcuenta", "Estado snapshot"), ("Estado snapshot", "Accesos"),
-                        ("Accesos", "Enviar enlace"), ("Enviar enlace", "¿Falta snapshot?"), ("¿Falta snapshot?", "Avisar a la agencia", 0)),
+    "connections": link(("Disparador", "Subcuentas"), ("Subcuentas", "Bienvenidas"), ("Bienvenidas", "Detectar nuevas"), ("Detectar nuevas", "¿Revisar?"),
+                        ("¿Revisar?", "Suscripción SaaS", 0), ("¿Revisar?", "¿Registrar?", 1),
+                        ("Suscripción SaaS", "Planes SaaS"), ("Planes SaaS", "Accesos"), ("Accesos", "Procesar"), ("Procesar", "¿Registrar?"),
+                        ("¿Registrar?", "Registrar", 0), ("¿Registrar?", "¿Avisar?", 0), ("¿Avisar?", "Avisar a la agencia", 0)),
 }
 
 OUT.mkdir(exist_ok=True)
