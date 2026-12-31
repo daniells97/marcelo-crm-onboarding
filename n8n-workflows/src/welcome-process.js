@@ -84,6 +84,8 @@ for (let i = 0; i < nuevas.length; i++) {
       html: `<p>Ya le enviamos el enlace del onboarding, pero el portal todavía no puede abrir la cuenta (<code>${esc(estadoPortal)}</code>). El cliente verá “Activar mi cuenta” hasta que cargues el snapshot de Marcelo CRM.</p>${datos}
 <p>Agencia → Subcuentas → ⋮ → Manage Client → Actions → Load Snapshot. Para que no vuelva a pasar: SaaS Configurator → plan “${esc(plan.title)}” → Snapshot.</p>` });
     salida[salida.length - 1].json.contactId = contacto.id;
+    // El avance del portal se copia a este contacto durante 10 días (flujo "Avance del onboarding").
+    if (destino === ROCK) Object.assign(salida[salida.length - 1].json, { seguir: true, contactoEmail: String(contacto.email || email || '').toLowerCase() });
   } catch (e) {
     // Un fallo con una cuenta no detiene las demás; se reintenta en la próxima ronda (sin registrar).
     // Si sigue fallando después de 30 minutos, se registra y se avisa para no reintentar sin fin.

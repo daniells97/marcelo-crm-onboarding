@@ -211,12 +211,13 @@ def saas_get(name, url, version, x, y=0, **extra):
 CORREOS_PRUEBA = [c.strip().lower() for c in (_env("BIENVENIDA_CORREOS_PRUEBA") or AVISO_EMAIL).split(",") if c.strip()] + \
     (["prueba.bienvenida.saas@example.com"] if PRUEBA else [])
 C = "5OQpt7Ptle5fupDC3pRY"
-BIENVENIDAS_TABLE = "4WEs1DGF0oGjOEpG" if PRUEBA else "jEJ7kFCgow5aMmJb"   # loc, estado, plan, procesado (ms)
+BIENVENIDAS_TABLE = "fmTB8ImRjiV2TBsm" if PRUEBA else "jEJ7kFCgow5aMmJb"   # loc, estado, plan, procesado (ms)
 if PRUEBA:   # la copia de prueba se dispara a mano por webhook ({forzar:[loc], emailPrueba})
     disparador = node("Disparador", "n8n-nodes-base.webhook", {"httpMethod": "POST", "path": "onboarding-welcome-v2", "options": {}}, 0, version=2,
                       webhookId=str(uuid.uuid5(uuid.NAMESPACE_URL, "wh/onboarding-welcome-v2")))
 else:
     disparador = node("Disparador", "n8n-nodes-base.scheduleTrigger", {"rule": {"interval": [{"field": "minutes", "minutesInterval": 2}]}}, 0, version=1.2)
+SEGUIMIENTO_TABLE = "rfNKIyBWnmqAdN1p" if PRUEBA else "m6n015qTZ60PG44r"   # loc, contacto, email, creado (ms)
 bcol = lambda n, t: {"id": n, "displayName": n, "required": False, "defaultMatch": False, "display": True, "type": t, "readOnly": False, "removed": False}
 welcome = {
     "name": nombre("Marcelo CRM - Bienvenida SaaS (enlace de onboarding)"),
@@ -250,6 +251,12 @@ welcome = {
                          "schema": [bcol("loc", "string"), bcol("estado", "string"), bcol("plan", "string"), bcol("procesado", "number")],
                          "attemptToConvertTypes": False, "convertFieldsToString": False}, "options": {}}, 2200, version=1.1),
         if_true("¿Avisar?", "={{ !!$json.aviso }}", 2200, 200),
+        if_true("¿Seguir avance?", "={{ $json.seguir === true }}", 2200, -200),
+        node("Seguir avance", "n8n-nodes-base.dataTable", {"operation": "insert", "dataTableId": {"__rl": True, "value": SEGUIMIENTO_TABLE, "mode": "id"},
+             "columns": {"mappingMode": "defineBelow", "matchingColumns": [],
+                         "value": {"loc": "={{ $json.loc }}", "contacto": "={{ $json.contactId }}", "email": "={{ $json.contactoEmail }}", "creado": "={{ $json.procesado }}"},
+                         "schema": [bcol("loc", "string"), bcol("contacto", "string"), bcol("email", "string"), bcol("creado", "number")],
+                         "attemptToConvertTypes": False, "convertFieldsToString": False}, "options": {}}, 2420, -200, version=1.1),
         node("Avisar a la agencia", "n8n-nodes-base.microsoftOutlook", {
             "resource": "message", "operation": "send", "toRecipients": AVISO_EMAIL,
             "subject": "={{ $json.aviso.asunto }}", "bodyContent": "={{ $json.aviso.html }}",
@@ -258,11 +265,29 @@ welcome = {
     "connections": link(("Disparador", "Subcuentas"), ("Subcuentas", "Bienvenidas"), ("Bienvenidas", "Detectar nuevas"), ("Detectar nuevas", "¿Revisar?"),
                         ("¿Revisar?", "Suscripción SaaS", 0), ("¿Revisar?", "¿Registrar?", 1),
                         ("Suscripción SaaS", "Planes SaaS"), ("Planes SaaS", "Accesos"), ("Accesos", "Procesar"), ("Procesar", "¿Registrar?"),
-                        ("¿Registrar?", "Registrar", 0), ("¿Registrar?", "¿Avisar?", 0), ("¿Avisar?", "Avisar a la agencia", 0)),
+                        ("¿Registrar?", "Registrar", 0), ("¿Registrar?", "¿Avisar?", 0), ("¿Avisar?", "Avisar a la agencia", 0),
+                        ("¿Registrar?", "¿Seguir avance?", 0), ("¿Seguir avance?", "Seguir avance", 0)),
+}
+
+if PRUEBA:
+    disparador_av = node("Disparador", "n8n-nodes-base.webhook", {"httpMethod": "POST", "path": "onboarding-progress-v2", "responseMode": "lastNode", "options": {}}, 0, version=2,
+                         webhookId=str(uuid.uuid5(uuid.NAMESPACE_URL, "wh/onboarding-progress-v2")))
+else:
+    disparador_av = node("Disparador", "n8n-nodes-base.scheduleTrigger", {"rule": {"interval": [{"field": "minutes", "minutesInterval": 10}]}}, 0, version=1.2)
+progress = {
+    "name": nombre("Marcelo CRM - Avance del onboarding (Rock & Growth)"),
+    "nodes": [
+        disparador_av,
+        node("Seguimiento", "n8n-nodes-base.dataTable", {"operation": "get", "returnAll": True,
+             "dataTableId": {"__rl": True, "value": SEGUIMIENTO_TABLE, "mode": "id"}}, 220, version=1.1, alwaysOutputData=True, executeOnce=True),
+        node("Accesos", "n8n-nodes-base.dataTable", {"operation": "get", "dataTableId": {"__rl": True, "value": ACCESOS_TABLE, "mode": "id"}}, 440, version=1.1, executeOnce=True),
+        code_node("Copiar avance", code("common.js", "progress.js").replace("__CORREOS_PRUEBA__", json.dumps(CORREOS_PRUEBA)), 660),
+    ],
+    "connections": link(("Disparador", "Seguimiento"), ("Seguimiento", "Accesos"), ("Accesos", "Copiar avance")),
 }
 
 OUT.mkdir(exist_ok=True)
-for key, wf in {"load": load, "save": save, "process": process, "welcome": welcome}.items():
+for key, wf in {"load": load, "save": save, "process": process, "welcome": welcome, "progress": progress}.items():
     wf["settings"] = SETTINGS
     (OUT / f"{key}{SUF}.json").write_text(json.dumps(wf, ensure_ascii=False, indent=1))
     print(OUT / f"{key}{SUF}.json", len(wf["nodes"]), "nodos")

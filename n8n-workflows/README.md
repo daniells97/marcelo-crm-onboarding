@@ -52,3 +52,14 @@ No depende de Stripe: n8n revisa cada 2 minutos la lista completa de subcuentas 
 
 Estados registrados: `existente`, `omitido_modo_prueba`, `enviado`, `enviado_sin_snapshot`, `sin_contacto`, `plan_no_habilitado`, `sin_plan_saas`, `suscripcion_<estado>`, `error`.
 Copia de prueba ("(v2 prueba)"): se dispara por webhook `onboarding-welcome-v2` con `{forzar:[loc], emailPrueba, todosLosPlanes, simular:{planId, estado}}` (simula la compra sin pagar) y escribe en DIMETRICS, sin llamar a Rock & Growth; con `destinoReal:true` usa Rock & Growth y el flujo real (solo correos de prueba). El flujo de GHL además solo envía a contactos con la etiqueta "prueba bienvenida marcelo crm": quitar ese filtro al salir del modo prueba.
+
+## Avance del onboarding → Rock & Growth (`progress.js`)
+Flujo "Marcelo CRM - Avance del onboarding (Rock & Growth)" (Rs6dEMPiba3IkE9m), cada 10 minutos.
+- La bienvenida, al enviar el enlace, registra `loc, contacto, email, creado` en la Data Table
+  "Marcelo CRM - Seguimiento onboarding" (m6n015qTZ60PG44r).
+- Durante 10 días lee el portal (`onboarding-load`) y copia al contacto de Rock & Growth:
+  - `contact.onboarding__avance_` ("Onboarding · avance (%)"): 5 pasos (formulario, gmail, whatsapp, redes, dominio), 20 % cada uno.
+  - Etiqueta "onboarding completado" al llegar a 100 %.
+  Solo escribe si el valor cambió.
+- `MODO_PRUEBA = true`: solo escribe en contactos cuyo correo esté en `BIENVENIDA_CORREOS_PRUEBA`.
+- Copia de prueba: webhook `onboarding-progress-v2`, `{simularPasos:[...]}` simula el avance.
