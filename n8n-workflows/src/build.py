@@ -211,7 +211,7 @@ def saas_get(name, url, version, x, y=0, **extra):
 CORREOS_PRUEBA = [c.strip().lower() for c in (_env("BIENVENIDA_CORREOS_PRUEBA") or AVISO_EMAIL).split(",") if c.strip()] + \
     (["prueba.bienvenida.saas@example.com"] if PRUEBA else [])
 C = "5OQpt7Ptle5fupDC3pRY"
-BIENVENIDAS_TABLE = "PMMCfT6Gzt2r8332" if PRUEBA else "jEJ7kFCgow5aMmJb"   # loc, estado, plan, procesado (ms)
+BIENVENIDAS_TABLE = "4WEs1DGF0oGjOEpG" if PRUEBA else "jEJ7kFCgow5aMmJb"   # loc, estado, plan, procesado (ms)
 if PRUEBA:   # la copia de prueba se dispara a mano por webhook ({forzar:[loc], emailPrueba})
     disparador = node("Disparador", "n8n-nodes-base.webhook", {"httpMethod": "POST", "path": "onboarding-welcome-v2", "options": {}}, 0, version=2,
                       webhookId=str(uuid.uuid5(uuid.NAMESPACE_URL, "wh/onboarding-welcome-v2")))

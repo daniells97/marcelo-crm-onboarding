@@ -2,13 +2,15 @@
 // Plan SaaS → snapshot listo → comprador en Rock & Growth → enlace del onboarding (una sola vez).
 const ROCK = 'mk1aElXERATdubi5dGdT';
 const DIMETRICS = 'KkvsKZH4ScjWxatKPo8Y';
-const AVISO_GHL = 'https://services.leadconnectorhq.com/hooks/mk1aElXERATdubi5dGdT/webhook-trigger/35f45f9d-da36-4ff9-8e85-12f9ef25c2cc';
+// Flujo de Rock & Growth que envía el correo de bienvenida ("Webhook to Email Notification").
+// Mientras dure la prueba, ese flujo solo envía a contactos con la etiqueta "prueba bienvenida marcelo crm".
+const FLUJO_BIENVENIDA = 'b46d6f7a-19d2-4ddf-a5ac-729aa9313486';
 const CAMPO = 'contact.onboardinglink';
 const PORTAL = 'https://onboarding.marcelocrm.com/?loc=';
 const LOAD = 'https://n8n.dimetrics.com.co/webhook/onboarding-load?loc=';
 // Fase de prueba: solo el plan "Marcelo CRM 2026". Vaciar la lista para aceptar todos los planes SaaS.
 const SOLO_PLANES = ['69f638ff3edd7cd94e1ed905'];
-// MODO PRUEBA: no se llama a Rock & Growth y solo se escribe en contactos de los correos de prueba
+// MODO PRUEBA: solo se escribe y se llama a Rock & Growth cuando el comprador es un correo de prueba
 // (se inyectan desde .env al generar el flujo). Cualquier otra cuenta se registra sin tocar nada.
 const MODO_PRUEBA = true;
 const CORREOS_PRUEBA = __CORREOS_PRUEBA__;
@@ -50,7 +52,7 @@ for (let i = 0; i < nuevas.length; i++) {
     }
 
     // Comprador en Rock & Growth (por correo; si no, por teléfono).
-    const destino = n.prueba ? DIMETRICS : ROCK;
+    const destino = n.prueba && !n.destinoReal ? DIMETRICS : ROCK;   // copia de prueba: DIMETRICS salvo destinoReal
     tokenDestino = tokenDestino || await tokenSubcuenta(destino);
     const buscar = async (q) => ((await ghl('GET', '/contacts/search/duplicate', { token: tokenDestino, query: { locationId: destino, ...q } })) || {}).contact;
     const email = n.prueba ? n.emailPrueba : n.email;
@@ -70,12 +72,12 @@ for (let i = 0; i < nuevas.length; i++) {
 
     const campos = (await ghl('GET', `/locations/${destino}/customFields`, { token: tokenDestino, query: { model: 'contact' } })).customFields || [];
     const campo = campos.find((f) => f.fieldKey === CAMPO);
-    if (!campo) throw new Error(`Falta el campo ${CAMPO} en ${n.prueba ? 'DIMETRICS' : 'Rock & Growth'}`);
+    if (!campo) throw new Error(`Falta el campo ${CAMPO} en ${destino === DIMETRICS ? 'DIMETRICS' : 'Rock & Growth'}`);
     const enlace = PORTAL + n.loc;
     await ghl('PUT', `/contacts/${contacto.id}`, { token: tokenDestino, body: { customFields: [{ id: campo.id, field_value: enlace }] } });
-    if (!n.prueba && !MODO_PRUEBA) await helpers.httpRequest({ method: 'POST', url: AVISO_GHL, json: true, body: {
-      contact_id: contacto.id, email: contacto.email || n.email, onboarding_link: enlace, location_id: n.loc,
-      plan: plan.title, empresa: n.nombre, snapshot: estadoPortal } });
+    // Mete al comprador en el flujo de bienvenida de Rock & Growth (el correo usa {{contact.onboardinglink}}).
+    if (destino === ROCK && (!n.prueba || n.destinoReal) && (!MODO_PRUEBA || CORREOS_PRUEBA.includes(correoComprador)))
+      await ghl('POST', `/contacts/${contacto.id}/workflow/${FLUJO_BIENVENIDA}`, { token: tokenDestino, body: {} });
 
     reg(estadoPortal === 'listo' ? 'enviado' : 'enviado_sin_snapshot', plan.title, estadoPortal === 'listo' ? null : {
       asunto: `${pre}Cuenta nueva sin snapshot: ${n.nombre || n.loc}`,

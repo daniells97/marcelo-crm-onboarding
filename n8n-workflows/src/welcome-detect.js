@@ -24,6 +24,7 @@ for (const l of nuevas) {
   if (salida.filter((x) => x.json.accion === 'revisar').length >= MAX_POR_RONDA) continue;   // el resto, en la próxima ronda
   salida.push({ json: { accion: 'revisar', loc: l.id, nombre: l.name || '', email: l.email || '', telefono: l.phone || '',
                         edadMin: Math.round(edad / 60000), prueba: PRUEBA, emailPrueba: b.emailPrueba || '', todosLosPlanes: PRUEBA && b.todosLosPlanes === true,
-                        simular: PRUEBA && b.simular ? b.simular : null } });
+                        simular: PRUEBA && b.simular ? b.simular : null,
+                        destinoReal: PRUEBA && b.destinoReal === true } });
 }
 return salida;
